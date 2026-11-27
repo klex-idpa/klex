@@ -243,6 +243,13 @@ class Status:
     reason_text: str | None  # the same in German, with the fault named
     fault: FaultInfo | None
     estop_pressed: bool
+    # Actuators (Component values) that cannot be relied on to be off, and what
+    # the user has to do about it (German). Empty and None in normal operation.
+    unsafe_actuators: tuple[str, ...]
+    alarm_text: str | None
+    # The book of the cup is not to be trusted (a pump could not be stopped):
+    # the user must discard the cup.
+    cup_uncertain: bool
     hardware_faults: tuple[FaultInfo, ...]  # found at start or at the last acknowledge
     calibrated: CalibrationDates
 

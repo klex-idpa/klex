@@ -114,6 +114,7 @@ class Rigs:
         factories: bool = False,
         db: Database | None = None,
         start: bool = True,
+        card=None,
     ) -> Rig:
         merged = {"control": {} if heartbeat else {"heartbeat_timeout_s": 0.0}}
         for group, values in (overrides or {}).items():
@@ -125,7 +126,7 @@ class Rigs:
             seed_calibrations(hw, db, settings)
         if optimizer is None and not factories:
             optimizer = ScriptedOptimizer()
-        controller = Controller(settings, hw, db, optimizer=optimizer)
+        controller = Controller(settings, hw, db, optimizer=optimizer, card=card)
         self._controllers.append(controller)
         rig = Rig(settings, hw, db, controller)
         controller.subscribe(
