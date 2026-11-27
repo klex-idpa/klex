@@ -124,9 +124,11 @@ def test_first_recipe_respects_the_constraints(optimizer, settings, hex_colour):
     assert recipe.aimed_at == Lab(target.L + mixing.lightness_offset, target.a, target.b)
     # F22
     assert recipe.predicted == optimizer.model.predict(fractions_of(recipe.volumes_ml))
-    assert recipe.expected_delta_e == pytest.approx(recipe.predicted.delta_e(recipe.aimed_at))
+    assert recipe.first_mix_delta_e == pytest.approx(recipe.predicted.delta_e(recipe.aimed_at))
     assert recipe.delta_e_to_target == pytest.approx(recipe.predicted.delta_e(target))
+    # Reachability is judged against the real target, without the lightening.
     assert recipe.reachable and recipe.expected_delta_e < 3.0
+    assert recipe.first_mix_delta_e < 3.0
     # Same question, same answer.
     assert optimizer.first_recipe(target) == recipe
 
