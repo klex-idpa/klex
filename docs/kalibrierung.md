@@ -178,7 +178,7 @@ Mit den Kalibrierungen und dem Modell lassen sich die Tests aus Kapitel 8 durchf
 | `.venv/bin/python -m klex.protokoll T13` | Dashboard im WLAN, Zustandswechsel, Statusdisplay | 10 min |
 | `.venv/bin/python -m klex.protokoll alle` | alle Tests mit Softwareteil | 2 h |
 
-Das Programm sagt bei jedem Schritt, was zu tun ist (Becher wechseln, Menge ablesen, Not-Aus drücken) und wartet. Die Einträge liegen danach in `data/protokoll/testprotokoll.md`; Fotos von Hand ergänzen. Den Ordner `data/protokoll/` nach jeder Sitzung von Hand auf den Laptop kopieren (`scp -r <Benutzer>@10.42.0.1:klex/data/protokoll ./`): Die tägliche Sicherung des Pi enthält ihn nicht. Die Formulare für die Tests ohne Softwareteil stehen in `docs/testformulare.md`.
+Das Programm sagt bei jedem Schritt, was zu tun ist (Becher wechseln, Menge ablesen, Not-Aus drücken) und wartet. Die Einträge liegen danach in `data/protokoll/testprotokoll.md`; Fotos von Hand ergänzen. Der Ordner `data/protokoll/` ist Teil der täglichen Sicherung des Pi (`docs/installation.md`, Datensicherung). Die Formulare für die Tests ohne Softwareteil stehen in `docs/testformulare.md`.
 
 Die Rezepte von T09 und T17 und die Mischung von T05 sind in `protokoll.repeat_recipes` festgelegt (drei Rezepte zu 50 ml). Sobald das Team eigene Rezepte gewählt hat, dort eintragen.
 
