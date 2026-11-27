@@ -1,0 +1,11 @@
+# Backup of calibrations, models and logs (Q05). Started by klex-backup.timer.
+# Installed by deploy/install.sh, which fills in @USER@ and @DIR@.
+
+[Unit]
+Description=kleX Datensicherung
+
+[Service]
+Type=oneshot
+User=@USER@
+Environment=KLEX_DATA_DIR=@DIR@/data
+ExecStart=@DIR@/deploy/backup.sh

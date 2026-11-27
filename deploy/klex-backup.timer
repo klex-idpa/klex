@@ -1,0 +1,13 @@
+# Daily backup (Q05). The Pi has no battery clock and no internet in the
+# device WLAN, so the timer counts running time instead of calendar days: it
+# fires 10 minutes after every boot and then every 24 hours.
+
+[Unit]
+Description=kleX Datensicherung täglich und nach dem Start
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=24h
+
+[Install]
+WantedBy=timers.target
