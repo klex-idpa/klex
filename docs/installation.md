@@ -83,7 +83,7 @@ Das Repository ist privat. Der Pi des Teams liest es mit einem **Deploy-Key**: e
        IdentityFile ~/.ssh/klex_deploy
        IdentitiesOnly yes
    ```
-4. Klonen über SSH statt HTTPS: `git clone git@github.com:klex-idpa/klex.git`. Danach folgt `~/klex` dem Zweig `main` (`git -C ~/klex status`), und ein Update ist `git pull`.
+4. Danach die Befehle im Kasten oben ausführen. Der Klon läuft über SSH mit diesem Schlüssel; `~/klex` folgt dann dem Zweig `main` (`git -C ~/klex status`), und ein Update ist `git pull`.
 
 Ohne Internet am Pi (im eigenen WLAN `kleX`) geht es auch umgekehrt: Am Laptop mit Zugang zum Repository den Stand holen und per SSH auf den Pi schieben, zum Beispiel `git push <Benutzer>@10.42.0.1:klex main:main` in ein Repository am Pi, das Pushes in den ausgecheckten Zweig erlaubt (`git -C ~/klex config receive.denyCurrentBranch updateInstead`). Danach am Pi `./deploy/install.sh` und `sudo systemctl restart klex`.
 
