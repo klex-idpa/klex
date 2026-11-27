@@ -145,6 +145,9 @@ class ControlSettings:
     poll_interval_s: float = 0.5
     # F51: size of the first random mix in an empty cup and of every further
     # random addition. A cup change is asked for once the next one no longer fits.
+    # Time one measurement (F40) is assumed to take when a correction round
+    # is checked against the time limit of F44 before it starts.
+    measure_time_estimate_s: float = 1.0
     data_capture_first_ml: float = 30.0
     data_capture_addition_ml: float = 12.0
 
