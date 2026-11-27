@@ -212,6 +212,15 @@ Alle simulierten Komponenten lesen und schreiben eine gemeinsame virtuelle Welt 
 - Kamera: Bild eines Gegenstands mit flächigen Farben oder der Referenzkarte, mit Farbfehler (Übersprechen, Weissabgleich, Kennlinie), Randabschattung und Rauschen.
 - Not-Aus: trennt die Versorgung von Pumpen und Rührer in der Welt selbst, unabhängig von der Software.
 
+**Optik des Bechers.** Wie aus dem Becherinhalt eine Farbe wird, ist umschaltbar, weil erst die Mischversuche zeigen, wie sich der echte Becher verhält:
+
+| Modus | Verhalten |
+|---|---|
+| `shares` (Standard) | Die Farbe hängt nur von den Anteilen ab, wie es das Pflichtenheft annimmt. Wasser hellt auf. |
+| `path` | Der Sensor blickt von oben durch die ganze Flüssigkeit auf den weissen Boden eines zylindrischen Bechers. Die Absorption hängt von der Menge jedes Farbstoffs im Lichtweg ab. Wasser macht den Becher tiefer, aber nicht heller; Farbe zugeben dunkelt stärker ab als im Modus `shares`. |
+
+Bei genau `mixing.first_mix_ml` im Becher zeigen beide Modi dieselbe Farbe. Auswahl: `SimConfig(optics="path")` beim Erzeugen, oder die Umgebungsvariable `KLEX_SIM_OPTICS=path` für alles, was das Gerät ohne eigene `SimConfig` erzeugt (`create_hardware`, `create_sim_hardware(settings)`). Eine ausdrücklich übergebene `SimConfig` hat Vorrang. So läuft eine ganze Testsuite im anderen Modus: `KLEX_SIM_OPTICS=path uv run pytest`. `hw.world.config.optics` nennt den aktiven Modus. Ein Mischmodell, das nur Anteile kennt, kann den Modus `path` nicht richtig beschreiben; Tests, die Aufhellung durch Wasser voraussetzen, gelten nur für `shares`.
+
 **Zeit.** Standard ist virtuelle Zeit: Sie läuft nur, wenn jemand `hw.clock.sleep` aufruft, und dann sofort. `KLEX_SIM_SPEED=1` (oder `SimConfig(speed=1.0)`) koppelt sie an die Echtzeit, `10` läuft zehnmal schneller. Das ist für das Dashboard gegen den Simulator gedacht.
 
 **Steuerung der Welt in Tests**
