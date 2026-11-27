@@ -628,3 +628,202 @@ for number in range(1, settings.mixing.max_rounds + 1):
         ...  # F44
     additions = correction.additions_ml
 ```
+
+## 12. Steuerung (`klex.control`)
+
+Besitzer: S4. Nutzer: S5 (Webserver und Dashboard). Dieser Abschnitt ist der Vertrag für S5.
+
+```python
+from klex.api.db import Database
+from klex.control import Controller, CommandError
+from klex.hal import create_hardware
+
+hw = create_hardware(settings)
+controller = Controller(settings, hw, Database(settings.paths.database))
+status = controller.startup()  # Zustand Leerlauf, nichts bewegt sich (F06)
+unsubscribe = controller.subscribe(on_status)
+...
+controller.shutdown()
+```
+
+Der `Controller` besitzt das Hardware-Bündel: Nach `startup()` spricht niemand sonst mit `hw`. Die Datenbank teilt er mit S5 (`controller.db`), S5 liest daraus Protokoll und Kalibrierungen. Bildverarbeitung, Modell, Optimierer und Sensorkalibrierung holt er über die Fabrikfunktionen; für Tests lassen sie sich als Schlüsselwortargumente ersetzen (`optimizer=...`, `vision=...`, `model=...`, `calibrator=...`, `card=...`).
+
+Vorführung: `uv run python -m klex.control.demo [hex]` kalibriert im Simulator Pumpen und Sensor über die geführten Abläufe und fährt einen vollständigen Mischvorgang.
+
+### Lebenszyklus
+
+| Methode | Bedeutung |
+|---|---|
+| `startup() -> Status` | Hardware initialisieren, gültige Kalibrierungen laden (F53), Arbeits-Thread starten. Danach Zustand Leerlauf. Ist der Not-Aus beim Start gedrückt, wechselt das Gerät sofort in Abbruch. Vorgänge ohne Ende in der Datenbank (Stromausfall) werden als Störung abgeschlossen. |
+| `shutdown()` | Aktoren aus, Threads beenden, Hardware freigeben. Die Datenbank bleibt offen. |
+| `with Controller(...) as controller:` | ruft beides auf |
+
+Fehlt beim Start eine Komponente, startet die Steuerung trotzdem: Die Störung steht in `status.hardware_faults` und im Ereignisprotokoll, und ein Ablauf, der die Komponente braucht, endet in Abbruch, bevor eine Pumpe läuft.
+
+### Zustandsfolge
+
+Die Zustände sind die aus F03 (Abschnitt 9). Erlaubte Folgen (`klex.control.TRANSITIONS`):
+
+| von | nach |
+|---|---|
+| Leerlauf | Erfassen, Rezept, Dosieren, Messen |
+| Erfassen | Auswahl, Leerlauf |
+| Auswahl | Rezept, Erfassen, Leerlauf |
+| Rezept | Dosieren, Erfassen, Leerlauf |
+| Dosieren | Rühren, Leerlauf |
+| Rühren | Messen |
+| Messen | Bewerten, Leerlauf |
+| Bewerten | Korrigieren, Fertig |
+| Korrigieren | Dosieren, Fertig |
+| Fertig | Leerlauf |
+| Abbruch | Leerlauf (nur durch Quittieren) |
+
+Abbruch ist aus jedem Zustand erreichbar. Pumpen laufen nur in Dosieren, der Rührer nur in Rühren: Jeder Aktorbefehl geht durch `GuardedActuators`, das ausserhalb dieser Zustände `ActuatorNotAllowed` wirft. Die geführten Abläufe (Datenerfassung, Kalibrierung) benutzen dieselben Zustände für ihre Einzelschritte und warten dazwischen in Leerlauf; welcher Ablauf offen ist, sagt `status.mode`.
+
+### Befehle
+
+Jeder Befehl ist eine Methode des `Controller`, aus jedem Thread aufrufbar. Er prüft, ob er im Moment erlaubt ist, und kehrt sofort zurück; die Arbeit macht der Arbeits-Thread, das Ergebnis kommt über den Status. Ein nicht erlaubter oder ungültiger Befehl wirft `CommandError` mit deutschem Text für den Benutzer (Vorschlag für S5: HTTP 409 mit diesem Text). Die Namen stehen in `klex.control.Command` (Wert = Methodenname), die im Moment erlaubten in `status.allowed_commands`.
+
+**Mischbetrieb (F50)**
+
+| Befehl | erlaubt | Wirkung |
+|---|---|---|
+| `capture()` | Leerlauf, Auswahl, Rezept; Kamera kalibriert | Erfassen: Bild aufnehmen, dominante Farben bestimmen, dann Auswahl mit `status.candidates`. Leere Fotobox: zurück in Leerlauf mit `status.message`, keine Störung. |
+| `select_colour(index)` | Auswahl | Farbe `candidates[index]` wird Zielfarbe, weiter wie `set_target` |
+| `set_target(lab, source="lab")` | Leerlauf, Auswahl, Rezept | Direkte Eingabe (F13). `lab` ist ein `Lab`; Hex und RGB wandelt S5 mit `Lab.from_hex` / `Lab.from_srgb8` um und gibt die Herkunft als `source` mit (`"hex"`, `"rgb"`, `"lab"`). Zustand Rezept mit `status.recipe` (Rezept und erwartete Abweichung, F22). |
+| `start_mix()` | Rezept, Rezept erreichbar, Sensor kalibriert | Mischvorgang in einen frischen, leeren Becher. Endet in Fertig mit `status.end_reason`. |
+| `reset()` | Fertig | Becher entnommen, zurück in Leerlauf |
+
+Ist die Zielfarbe nicht erreichbar (`recipe.reachable == False`), bleibt das Gerät in Rezept, `start_mix` ist nicht erlaubt, `status.message` nennt den Grund, und der abgelehnte Vorgang steht mit `end_reason = unreachable` im Protokoll (T08). Es wurde keine Pumpe gestartet.
+
+Der Mischvorgang: Erstmischung dosieren (eine Pumpe nach der anderen), rühren, beruhigen, messen (Mittel aus `sensor.readings_per_measurement` Einzelmessungen), bewerten, bei Bedarf korrigieren. Nach jeder Messung wird in dieser Reihenfolge geprüft:
+
+| Ergebnis | Bedingung |
+|---|---|
+| `reached` | Delta E ≤ `mixing.delta_e_limit` |
+| `max_rounds` | Durchgang `mixing.max_rounds` ist gemessen |
+| `max_volume` | im Becher ist weniger als `mixing.min_dose_ml` Platz bis `mixing.max_volume_ml` |
+| `max_time` | `mixing.max_total_time_s` ist erreicht, oder der nächste Durchgang würde laut Schätzung darüber hinaus dauern (er wird dann nicht begonnen) |
+| `no_improvement` | der Optimierer meldet `improves == False` |
+
+Eine Zugabe, die den Becher über `max_volume_ml` füllen würde, wird vor dem Dosieren proportional gekürzt. Der Becherinhalt laut Buchführung überschreitet 100 ml nie.
+
+**Abbruch und Quittieren (F05, F61 bis F63)**
+
+| Befehl | erlaubt | Wirkung |
+|---|---|---|
+| `abort()` | solange ein Ablauf arbeitet (`busy`); in Auswahl und Rezept; im Selbsttest zwischen zwei Zielfarben | Arbeitet ein Ablauf: Aktoren sofort aus, Zustand Abbruch, `end_reason = user_abort`, protokolliert. Wartet das Gerät nur auf den Benutzer: direkt zurück in Leerlauf (es muss nichts gesichert werden), ebenfalls protokolliert. |
+| `acknowledge()` | Abbruch, Not-Aus nicht mehr gedrückt | Hardware neu initialisieren (schärft die Aktoren), zurück in Leerlauf. Bleibt eine Komponente gestört, steht sie in `status.hardware_faults`. |
+| `heartbeat()` | immer | Lebenszeichen des Dashboards, siehe unten |
+
+**Datenerfassung (F51)**
+
+| Befehl | erlaubt | Wirkung |
+|---|---|---|
+| `start_data_capture(series=None, seed=None)` | Leerlauf, Sensor kalibriert | Modus `data_capture`, frischer Becher. `series` benennt die Sitzung, jeder Becher bekommt daraus seine Serie (`<series>-b1`, `-b2`, ...). |
+| `add_data_point(additions_ml=None)` | Modus `data_capture`, kein Becherwechsel verlangt | Zugabe dosieren (fünf Mengen in ml, ohne Angabe eine zufällige), rühren, messen, Datenpunkt mit dem **gesamten** Becherinhalt speichern (kumulativ). Eine Zugabe, die nicht mehr passt, wird abgelehnt. |
+| `confirm_cup_change()` | Modus `data_capture` | neuer leerer Becher, neue Serie |
+| `end_session()` | Modus `data_capture` und in jeder Kalibrierung | Sitzung beenden, zurück in Leerlauf |
+
+Passt die nächste zufällige Zugabe (`control.data_capture_addition_ml`) nicht mehr in den Becher, steht `status.prompt = "cup_change"` und `add_data_point` ist gesperrt, bis der Becherwechsel bestätigt ist. `status.data_capture`: `series`, `cup_number`, `points_in_cup`, `points_total`, `room_ml`.
+
+**Selbsttest (F52)**
+
+| Befehl | erlaubt | Wirkung |
+|---|---|---|
+| `start_selftest(targets=None)` | Leerlauf, Sensor kalibriert | Rechnet für jedes Feld der Referenzkarte ein Rezept, nimmt die erreichbaren Felder mit der kleinsten erwarteten Abweichung (Standard `selftest.targets_per_run`), wartet auf den ersten Becher. Kein erreichbares Feld: Leerlauf mit `status.message`. |
+| `confirm_cup_change()` | Modus `selftest`, `prompt == "cup_change"` | vollständiger Mischvorgang für die nächste Zielfarbe, endet in Fertig |
+| `reset()` | nach der letzten Zielfarbe | zurück in Leerlauf |
+
+Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selftest`: `series`, `patches` (Namen der Zielfelder), `next_index`, `results`, `finished`. Jedes Ergebnis (`SelftestResult`): `patch`, `target`, `run_id`, `end_reason`, `final_delta_e`, `rounds`, `delta_e_per_round`. Die Vorgänge stehen mit `RunMode.SELFTEST`, der gemeinsamen Serie und `target_source = "card:<Feldname>"` in der Datenbank.
+
+**Kalibrierung (F53)**
+
+| Befehl | erlaubt | Wirkung |
+|---|---|---|
+| `start_pump_calibration(channel)` | Leerlauf | Modus `calibrate_pump` für einen Kanal |
+| `run_pump_calibration(seconds=None)` | kein Lauf ohne eingegebene Menge offen | Pumpe läuft feste Zeit. Ohne Angabe abwechselnd `dosing.calibration_run_s` und `dosing.calibration_short_run_s`: Erst zwei verschiedene Laufzeiten trennen Fördermenge und Nachlauf. |
+| `enter_pump_amount(measured_ml)` | nach einem Lauf | gemessene Menge; Fördermenge und Nachlauf werden aus allen Läufen neu berechnet |
+| `start_camera_calibration()` | Leerlauf | Modus `calibrate_camera` |
+| `capture_camera_calibration()` | Modus `calibrate_camera` | Referenzkarte aufnehmen, Korrektur berechnen. Karte nicht auswertbar: `status.message` nennt den Grund, erneuter Versuch möglich, keine Störung. |
+| `start_sensor_calibration()` | Leerlauf | Modus `calibrate_sensor` |
+| `measure_sensor_step(patch=None)` | Modus `calibrate_sensor` | misst den anstehenden Schritt: Dunkelwert (LED aus), Weisswert, dann Feld um Feld der Karte. `patch` wählt ein Feld ausser der Reihe oder misst es neu. |
+| `save_calibration()` | Ergebnis vorhanden (`status.calibration.can_save`) | speichert mit Datum, die Kalibrierung gilt ab sofort, zurück in Leerlauf |
+
+`status.calibration` (`CalibrationInfo`): `kind` (`pump`, `camera`, `sensor`), `can_save`; Pumpe: `channel`, `runs` (Paare Sekunden und ml), `pending_run_s`, `suggested_run_s`, `flow_ml_per_s`, `afterflow_ml`; Sensor: `next_step` (`dark`, `white`, `patch`), `next_patch`, `next_patch_name`, `next_patch_lab`, `patches_measured`, `patches_total`; Kamera: `residual_delta_e`. Die Sensorkalibrierung braucht Dunkelwert, Weisswert und mindestens drei Felder. Eine gespeicherte Kalibrierung, die die aktuelle Umsetzung nicht lesen kann (anderes `method`), wird beim Start nicht übernommen und im Ereignisprotokoll vermerkt: Der Benutzer kalibriert neu.
+
+### Status
+
+`controller.status()` liefert jederzeit eine unveränderliche Momentaufnahme (`Status`), `status.to_dict()` dieselbe als JSON-fähige Daten (Farben als `{"L", "a", "b", "hex"}`, Zeitpunkte als ISO-Text, zusätzlich `cup_total_ml` und `prompt_text`).
+
+| Feld | Bedeutung |
+|---|---|
+| `revision` | wächst mit jeder Meldung; eine ältere Meldung als die zuletzt gezeigte wird verworfen |
+| `state` | `State`, deutscher Name als Wert |
+| `mode` | `Mode`: `none`, `mix`, `data_capture`, `selftest`, `calibrate_pump`, `calibrate_camera`, `calibrate_sensor` |
+| `busy` | ein Ablauf arbeitet gerade |
+| `stopping` | ein Halt ist angefordert und wird abgeschlossen |
+| `allowed_commands` | Tupel der jetzt erlaubten Befehle. Daraus schaltet das Dashboard seine Schaltflächen (Kapitel 4.2). `status.allows("start_mix")` fragt einen ab. |
+| `prompt` | worauf das Gerät wartet (`Prompt`): `cup_change`, `measuring_cup`, `enter_amount`, `place_card`, `sensor_dark`, `sensor_white`, `sensor_patch`. Deutscher Text: `klex.control.PROMPT_TEXT`. |
+| `message` | deutscher Hinweis zum letzten Befehl (nicht erreichbar, Fotobox leer, Karte nicht auswertbar), sonst `None` |
+| `round`, `max_rounds` | Durchgang n von max im Mischvorgang |
+| `target`, `target_source` | Zielfarbe und Herkunft (`camera`, `hex`, `card:<Feld>`, ...) |
+| `candidates` | dominante Farben nach dem Erfassen (`DominantColour`) |
+| `recipe` | `Recipe` der Erstmischung mit `expected_delta_e` und `reachable` |
+| `cup_ml` | Becherinhalt laut Buchführung, fünf Werte; `cup_total_ml` die Summe |
+| `last_measurement`, `last_delta_e` | letzte Messung und ihr Delta E zur Zielfarbe |
+| `history` | Durchgänge des laufenden Vorgangs (`RoundInfo`: `number`, `dosed_ml`, `cup_ml`, `measured`, `delta_e`, `outcome`, `duration_s`). Für das Delta E pro Durchgang und das Soll-Ist-Farbfeld. |
+| `run_id` | Vorgang in der Datenbank |
+| `end_reason`, `reason_text` | Grund für Fertig oder Abbruch (`EndReason`) und derselbe als deutscher Text, bei einer Störung mit der Komponente. Texte der Endgründe: `klex.control.END_REASON_TEXT`. |
+| `fault` | `FaultInfo` der Störung, die zum Abbruch führte: `source` (Komponente, `dashboard` oder `internal`), `kind` (`missing`, `timeout`, `io`, `connection`, `internal`), `message` (deutsch), `detail` (englisch, technisch) |
+| `estop_pressed` | Not-Aus ist im Moment gedrückt |
+| `hardware_faults` | Störungen, die beim Start oder beim letzten Quittieren gefunden wurden |
+| `calibrated` | Datum der gültigen Kalibrierung je Art (`pump`, `camera`, `sensor`), `None` wenn keine vorliegt |
+| `data_capture`, `selftest`, `calibration` | Angaben zum offenen Ablauf, sonst `None` |
+
+### Meldungen (Q06)
+
+`controller.subscribe(listener) -> unsubscribe`: `listener(status)` wird bei **jeder** Änderung sofort aufgerufen (Zustandswechsel, jede beendete Pumpe, neue Messung, Befehl angenommen, Halt). Es gibt nur diese eine Art Meldung; sie trägt immer den ganzen Status.
+
+- Der Aufruf kommt aus dem Thread, der die Änderung verursacht hat, meist aus dem Arbeits-Thread. Der Listener muss sofort zurückkehren und darf nicht blockieren. Für einen asyncio-Server: `loop.call_soon_threadsafe(queue.put_nowait, status)`.
+- Meldungen kommen in der Reihenfolge ihrer `revision`.
+- Ein Fehler im Listener wird protokolliert und stört die Steuerung nicht.
+
+`controller.wait_idle(timeout)` wartet, bis kein Ablauf mehr arbeitet, `controller.wait_until(bedingung, timeout)` bis `bedingung(status)` gilt. Beide werfen `TimeoutError`. Sie sind für Tests und Skripte gedacht, nicht für den Webserver.
+
+Das Statusdisplay (F04) führt die Steuerung selbst aus dem Status nach: Zustand, Durchgang n/max, letztes Delta E, bei Fertig und Abbruch der Grund. S5 tut dafür nichts. Ein ausgefallenes Display wird protokolliert und hält nichts an.
+
+### Sicherheit
+
+**Halt.** Benutzerabbruch, Not-Aus und Störung nehmen denselben Weg: `hw.safe_stop()` sofort (aus dem Thread, der den Halt auslöst), der laufende Ablauf endet, die bis dahin dosierte Menge wird aus der tatsächlichen Laufzeit der Pumpe nachgebucht, der Vorgang wird in der Datenbank mit Grund abgeschlossen (der angefangene Durchgang mit `outcome`, ohne Messwert, falls noch keiner vorlag), ein Eintrag geht ins Ereignisprotokoll, Zustand Abbruch. Danach sind die Aktoren entschärft, bis `acknowledge()` sie neu initialisiert. Nichts läuft von selbst wieder an.
+
+**Not-Aus (F61, F62).** Wirkt in jedem Zustand, auch im Leerlauf. Der Status behält den eingefrorenen Vorgang (Rezept, Durchgang, Becherinhalt, letzte Messung, `history`), dieselben Angaben stehen in `details` des Ereignisses `emergency_stop`. Solange der Taster gedrückt ist, ist kein Befehl erlaubt (`allowed_commands` leer). Nach dem Entriegeln bleibt das Gerät in Abbruch, erlaubt ist nur `acknowledge`.
+
+**Störungen (F63).** Sensor oder Kamera antworten nicht oder zu spät, ein Pumpenlauf endet unerwartet, die Verbindung zum Dashboard reisst ab, ein unerwarteter Fehler im Ablauf: sicherer Halt wie oben mit `end_reason = fault` und `status.fault`. Vor jedem Ablauf, der dosiert, werden Pumpen, Rührer, Sensor und Not-Aus-Eingang abgefragt; fehlt etwas, endet der Ablauf, bevor eine Pumpe läuft.
+
+**Verbindung zum Dashboard.** S5 ruft `controller.heartbeat()` regelmässig auf, solange mindestens ein Dashboard verbunden ist (Vorschlag: jede Sekunde, ausgelöst durch die Lebenszeichen des Browsers). Jeder Befehl zählt ebenfalls als Lebenszeichen. Bleibt es länger als `control.heartbeat_timeout_s` (5 s) aus, **während ein Ablauf arbeitet** (`busy`), ist das die Störung «Verbindung zum Dashboard verloren». Ohne arbeitenden Ablauf hat ein stilles Dashboard keine Folgen. `heartbeat_timeout_s = 0` schaltet die Überwachung ab (Tests, Vorführung).
+
+### Threads
+
+| Thread | Aufgabe |
+|---|---|
+| Arbeits-Thread (`klex-control`) | führt alle Abläufe aus und ist der einzige, der Aktoren einschaltet. Schliesst jeden Halt ab (Buchführung, Datenbank, Zustand). |
+| Wächter (`klex-watch`) | prüft alle `control.watchdog_interval_s` das Lebenszeichen und löst den Halt aus. Er kann einen laufenden Pumpenlauf beenden. |
+| aufrufende Threads (Webserver) | Befehle, `status()`, `heartbeat()`. Alle Methoden des `Controller` sind thread-sicher und blockieren nicht auf Hardware. Ausnahme: `startup()` und `shutdown()`, einmal aus dem Haupt-Thread. |
+| Not-Aus-Meldung (Treiber) | fordert nur den Halt an und kehrt sofort zurück |
+
+Befehle arbeiten nie parallel: Solange `busy` gilt, ist nur `abort` erlaubt. Nach einem Befehl kommt die erste Meldung noch aus dem aufrufenden Thread (`busy = True`), alle weiteren aus dem Arbeits-Thread.
+
+### Einstellungen der Steuerung
+
+Gruppe `control` (keine Werte aus dem Pflichtenheft):
+
+| Wert | Standard | Bedeutung |
+|---|---|---|
+| `control.heartbeat_timeout_s` | 5 s | längste Pause zwischen zwei Lebenszeichen während eines Ablaufs (F63); 0 schaltet ab |
+| `control.watchdog_interval_s` | 0.2 s | Takt des Wächters, in echter Zeit |
+| `control.poll_interval_s` | 0.5 s | längstes Warten eines Ablaufs ohne Blick auf Halt und Lebenszeichen |
+| `control.measure_time_estimate_s` | 1 s | angenommene Dauer einer Messung bei der Prüfung gegen die Gesamtzeit (F44) |
+| `control.data_capture_first_ml` | 30 ml | erste zufällige Mischung in einem leeren Becher (F51) |
+| `control.data_capture_addition_ml` | 12 ml | jede weitere zufällige Zugabe (F51) |
+| `dosing.calibration_short_run_s` | 5 s | kurzer Lauf der Pumpenkalibrierung (F53) |
