@@ -627,6 +627,12 @@ def test_calibration_reasons_are_german_for_card_patch_flat_and_fit():
                 assert message.startswith(start) and message.endswith(".")
                 assert_german(message)
         assert calibration_problem(ValueError("something unmapped"), subject) == f"{start}."
+    no_layout = calibration_problem(CalibrationError("english", "no_layout"), "card")
+    assert no_layout == (
+        "Die Referenzkarte ist nicht auswertbar: die geladene Referenz ist eine Liste "
+        "einzelner Farbfelder ohne Raster, bitte die Kamerakalibrierung mit Einzelfeldern "
+        "verwenden."
+    )
     error = CalibrationError("patch 9 (x) is not one flat colour", "not_flat", 4)
     # The attributes decide, not the wording.
     assert "Farbfeld 4 ist nicht einfarbig" in calibration_problem(error, "card")

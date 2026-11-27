@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from controlkit import FAR_TARGET, RECIPE, Rigs
 
 from klex.api.db import CalibrationKind, Database, EventKind, RunMode
 from klex.color import ReferenceCard, default_card, total_ml
-from klex.control import Command, CommandError, EndReason, State
-from klex.hal import Component, FaultKind
+from klex.control import Command, CommandError, EndReason, State, core, texts
+from klex.hal import Component, Fault, FaultKind
 from klex.hal.sim import ObjectScene
 
 
@@ -536,3 +537,131 @@ def test_card_calibration_is_refused_for_a_list_of_single_patches(rigs):
     status = grid.controller.status()
     assert status.camera_calibration_default == "card"
     assert status.allows(Command.START_CAMERA_CALIBRATION)
+
+
+# Only STUCK means "may still be running" ------------------------------------------
+
+
+def test_every_fault_kind_and_part_has_a_german_text():
+    assert set(texts.FAULT_KIND_TEXT) == set(FaultKind)
+    assert set(texts.COMPONENT_TEXT) == set(Component)
+    stuck = Fault(Component.PUMPS, FaultKind.STUCK, "could not be switched off")
+    assert texts.fault_text(stuck) == "Störung Pumpen: lässt sich nicht abschalten"
+    # A kind or part added later must never break the way into a safe stop.
+    odd = Fault("thermometer", "smoke", "new")  # type: ignore[arg-type]
+    assert texts.fault_text(odd) == "Störung unbekannte Komponente: unbekannter Fehler"
+    assert texts.fault_text(object()) == "Störung unbekannte Komponente: unbekannter Fehler"
+
+
+@pytest.mark.parametrize(
+    ("component", "kind", "text"),
+    [
+        (Component.PUMPS, FaultKind.IO, "Störung Pumpen: fehlerhafte Antwort"),
+        (Component.STIRRER, FaultKind.MISSING, "Störung Rührer: keine Antwort"),
+    ],
+)
+def test_an_actuator_that_is_merely_faulty_is_an_ordinary_fault(rigs, component, kind, text):
+    # F63: off, so no emergency stop instruction and the cup book still holds.
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    world.inject_fault(component, kind)
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.fault.source == component.value and status.reason_text == text
+    assert status.unsafe_actuators == () and status.alarm_text is None
+    assert not status.cup_uncertain
+    assert rig.hw.display.current.reason == text
+    assert world.pump_flowing() is None and not world.stirrer_turning()
+    assert all("Not-Aus drücken" not in e.message for e in rig.db.list_events())
+
+    # Acknowledge is possible once it takes up service again, not before.
+    with pytest.raises(CommandError) as caught:
+        c.acknowledge()
+    assert str(caught.value) == f"Quittieren ist noch nicht möglich: {text}."
+    status = rig.wait()
+    assert status.state is State.ABORT and status.allowed_commands == (Command.ACKNOWLEDGE,)
+    world.clear_fault(component)
+    c.acknowledge()
+    status = rig.wait()
+    assert status.state is State.IDLE and status.hardware_faults == ()
+    start_far_mix(rig)
+    assert rig.wait().state is State.DONE
+
+
+def test_an_actuator_missing_at_start_is_abbruch_without_the_alarm(rigs):
+    rig = rigs.make(start=False)
+    rig.hw.world.inject_fault(Component.PUMPS, FaultKind.MISSING)
+    status = rig.controller.startup()
+    status = rig.wait()
+    assert status.state is State.ABORT and status.fault.source == "pumps"
+    assert status.alarm_text is None and not status.cup_uncertain
+    rig.hw.world.clear_fault(Component.PUMPS)
+    rig.controller.acknowledge()
+    assert rig.wait().state is State.IDLE
+
+
+# Fault handling that fails itself ---------------------------------------------------
+
+
+def test_a_failure_while_handling_a_stop_still_ends_in_a_safe_abbruch(rigs, monkeypatch):
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("bug in the stop handling")
+
+    monkeypatch.setattr(c, "_finalise_stop", broken)
+    rig.on_state(State.STIR, lambda: world.inject_fault(Component.SENSOR, FaultKind.MISSING))
+    start_far_mix(rig)
+    status = rig.wait()  # returns: the worker is alive and nothing is left pending
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert not status.stopping and status.allowed_commands == (Command.ACKNOWLEDGE,)
+    assert world.pump_flowing() is None and not world.stirrer_turning()
+    assert not rig.hw.pumps.is_armed() and not rig.hw.stirrer.is_armed()
+    assert rig.db.get_run(status.run_id).end_reason == EndReason.FAULT
+    assert any(e.details and "bug in the stop handling" in e.details.get("error", "")
+               for e in rig.db.list_events(kind=EventKind.FAULT))  # fmt: skip
+
+    monkeypatch.undo()
+    world.clear_fault(Component.SENSOR)
+    c.acknowledge()
+    assert rig.wait().state is State.IDLE
+    world.empty_cup()
+    start_far_mix(rig)
+    assert rig.wait().state is State.DONE
+
+
+def test_a_failure_while_naming_a_fault_still_stops(rigs, monkeypatch):
+    # The case of S4g: building the fault text raised and took the worker down.
+    rig = rigs.make()
+    world = rig.hw.world
+
+    def broken(_fault):
+        raise KeyError("no text")
+
+    monkeypatch.setattr(core, "fault_info", broken)
+    rig.on_state(State.STIR, lambda: world.inject_fault(Component.SENSOR, FaultKind.MISSING))
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert not world.stirrer_turning() and world.pump_flowing() is None
+    assert status.allowed_commands == (Command.ACKNOWLEDGE,)
+
+
+def test_the_watchdog_survives_a_failing_check(rigs, monkeypatch):
+    rig = rigs.make({"control": {"watchdog_interval_s": 0.01}}, heartbeat=True)
+    c = rig.controller
+    calls = []
+
+    def flaky() -> bool:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("once")
+        return False
+
+    monkeypatch.setattr(c, "_heartbeat_lost", flaky)
+    deadline = time.monotonic() + 5.0
+    while len(calls) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(calls) >= 3 and c._watchdog.is_alive()

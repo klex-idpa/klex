@@ -209,7 +209,8 @@ class Core:
 
         for fault in faults:
             if fault.component in ACTUATORS:
-                # Not Leerlauf with an actuator nobody controls: Abbruch.
+                # An actuator that did not take up service is not Leerlauf: Abbruch.
+                # Whether it may still be running is the fault's kind (STUCK).
                 self._trip_fault(fault)
         try:
             if self.hw.estop.is_pressed():
@@ -355,16 +356,21 @@ class Core:
             # Pressed again between the command and now: stay in Abbruch.
             self.hw.safe_stop()
             return
-        stuck = self._actuators_at_fault((*faults, *self.hw.check()))
-        if stuck:
-            # Failed between the command and now: disarm again, stay in Abbruch.
+        found = (*faults, *self.hw.check())
+        stuck = self._actuators_stuck(found)
+        blocked = [f for f in found if f.component in ACTUATORS]
+        if stuck or blocked:
+            # An actuator that may still run, or that did not take up service:
+            # disarm again and stay in Abbruch. Leerlauf would look idle.
             self.hw.safe_stop()
             self._note_unsafe(stuck)
+            refusal = (
+                texts.acknowledge_refused(stuck) if stuck else texts.acknowledge_blocked(blocked[0])
+            )
             with self._lock:
                 self._hw_faults = tuple(fault_info(f) for f in faults)
                 self._uninitialised = tuple(faults)
-                # Leerlauf would look idle while something may still be running.
-                self._ack_refusal = self._message = texts.acknowledge_refused(stuck)
+                self._ack_refusal = self._message = refusal
             return
         with self._lock:
             self._cancel.clear()
@@ -425,26 +431,76 @@ class Core:
             if item is None:
                 return
             try:
-                item()
-            except _Stop:
-                pass
-            except HardwareFault as exc:
-                self._trip_fault(exc.fault)
+                self._run_item(item)
             except Exception as exc:
-                log.exception("flow failed")
-                info = FaultInfo("internal", "internal", texts.INTERNAL_FAULT, repr(exc))
-                self._trip(_StopRequest(EndReason.FAULT, texts.INTERNAL_FAULT, info))
-            try:
-                with self._lock:
-                    stopping = self._stop is not None
-                if stopping:
-                    self._finalise_stop()
-                self._publish()
-            except Exception:
-                log.exception("could not complete a stop")
-            with self._changed:
-                self._pending -= 1
-                self._changed.notify_all()
+                # Whatever went wrong in the fault handling itself: the device
+                # must not stay in a state that moves things.
+                log.exception("stop handling failed")
+                self._last_resort(exc)
+            finally:
+                with self._changed:
+                    self._pending -= 1
+                    self._changed.notify_all()
+
+    def _run_item(self, item: Callable[[], None]) -> None:
+        try:
+            item()
+        except _Stop:
+            pass
+        except HardwareFault as exc:
+            self._trip_fault(exc.fault)
+        except Exception as exc:
+            log.exception("flow failed")
+            self._trip_internal(exc)
+        with self._lock:
+            stopping = self._stop is not None
+        if stopping:
+            self._finalise_stop()
+        self._publish()
+
+    def _trip_internal(self, exc: BaseException) -> None:
+        info = FaultInfo("internal", "internal", texts.INTERNAL_FAULT, repr(exc))
+        self._trip(_StopRequest(EndReason.FAULT, texts.INTERNAL_FAULT, info))
+
+    def _last_resort(self, exc: BaseException) -> None:
+        """Safe stop and Abbruch with nothing but steps that cannot fail. Never raises."""
+        with suppress(Exception):
+            self.hw.safe_stop()
+        with suppress(Exception):
+            self._note_unsafe(self._actuators_stuck(self.hw.check()))
+        info = FaultInfo("internal", "internal", texts.INTERNAL_FAULT, repr(exc))
+        with self._lock:
+            run_id = self._run_id if self._run_open else None
+            request = self._stop
+            self._stop = None
+            self._cancel.set()
+            self._run_open = False
+            self._round_open = False
+            self._prompt = None
+            if request is None or request.fault is None:
+                self._end_reason = EndReason.FAULT if request is None else request.reason
+                self._reason_text = texts.INTERNAL_FAULT if request is None else request.text
+                self._fault = info if request is None else request.fault
+            else:
+                self._end_reason, self._reason_text, self._fault = (
+                    request.reason,
+                    request.text,
+                    request.fault,
+                )
+            # Abbruch is reachable from every state, so this cannot fail.
+            self._machine.to(State.ABORT)
+            reason = self._end_reason
+        if run_id is not None:
+            with suppress(Exception):
+                self.db.finish_run(run_id, reason, at=self.hw.clock.wall())
+        self._log_event(
+            _EVENT_KIND.get(reason, EventKind.FAULT),
+            texts.INTERNAL_FAULT,
+            run_id=run_id,
+            details={"error": repr(exc)},
+        )
+        with suppress(Exception):
+            self._publish()
 
     # Safe stop (F05, F61, F63) ------------------------------------------------
 
@@ -464,13 +520,24 @@ class Core:
         self._enqueue(lambda: None)
 
     def _trip_fault(self, fault: Fault) -> None:
-        info = fault_info(fault)
-        self._note_unsafe(self._actuators_at_fault((fault,)))
-        self._trip(_StopRequest(EndReason.FAULT, info.message, info))
+        # The stop first: nothing below may keep the actuators running.
+        try:
+            info = fault_info(fault)
+        except Exception:
+            info = FaultInfo("internal", "internal", texts.INTERNAL_FAULT, repr(fault))
+        try:
+            self._trip(_StopRequest(EndReason.FAULT, info.message, info))
+        finally:
+            self._note_unsafe(self._actuators_stuck((fault,)))
 
     @staticmethod
-    def _actuators_at_fault(faults: Sequence[Fault]) -> tuple[Component, ...]:
-        return tuple(c for c in ACTUATORS if any(f.component is c for f in faults))
+    def _actuators_stuck(faults: Sequence[Fault]) -> tuple[Component, ...]:
+        """Actuators that may still be running: exactly the faults of kind STUCK."""
+        return tuple(
+            c
+            for c in ACTUATORS
+            if any(f.component is c and f.kind is FaultKind.STUCK for f in faults)
+        )
 
     def _note_unsafe(self, components: Sequence[Component]) -> None:
         """Remember actuators whose output may still be on, and say so once.
@@ -534,15 +601,19 @@ class Core:
         # run, and a virtual clock only moves while the worker waits on it.
         interval = self.settings.control.watchdog_interval_s
         while not self._closing.wait(interval):
-            if self._heartbeat_lost():
-                self._trip_connection()
+            try:
+                if self._heartbeat_lost():
+                    self._trip_connection()
+            except Exception:
+                # A watchdog that dies stops watching for good: keep going.
+                log.exception("watchdog check failed")
 
     def _finalise_stop(self) -> None:
         """Book, log and show a stop. Worker thread only."""
         at = self.hw.clock.wall()
         # safe_stop never raises, also when it could not switch off. Whether
         # it could is only visible by asking the actuators afterwards.
-        self._note_unsafe(self._actuators_at_fault(self.hw.check()))
+        self._note_unsafe(self._actuators_stuck(self.hw.check()))
         with self._lock:
             request = self._stop
             if request is None:
