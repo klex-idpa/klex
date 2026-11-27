@@ -7,10 +7,12 @@ import pytest
 
 from klex.color import Lab, default_card
 from klex.color.lab import lab_to_linear_srgb
+from klex.color.reference import ReferenceCard
 from klex.control import texts
 from klex.hal.sim import CardScene, ObjectScene
 from klex.vision import CameraCalibration, create_vision
 from klex.vision.calibration import REASONS, CalibrationError, PatchCapture
+from klex.vision.repeatability import measure_repeatability
 
 REFERENCE = "RAL K7 (Test)"
 RED, BLUE, YELLOW = Lab.from_hex("#c0392b"), Lab.from_hex("#2980b9"), Lab.from_hex("#f1c40f")
@@ -272,10 +274,43 @@ def test_card_errors_carry_reasons_and_keep_their_texts(hw, settings, vision):
         (np.full_like(frame, 255), "too_few_patches", None, "zu wenige Farbfelder"),
         (empty, "residual_too_high", None, "passen nicht zur Referenzkarte"),
     ]
-    assert {reason for _, reason, _, _ in cases} == set(REASONS)
+    assert {reason for _, reason, _, _ in cases} == set(REASONS) - {"no_layout"}
     for bad, reason, patch, german in cases:
         with pytest.raises(CalibrationError) as caught:
             vision.calibrate(bad, card)
         assert isinstance(caught.value, ValueError)
         assert (caught.value.reason, caught.value.patch) == (reason, patch)
         assert german in texts.card_problem(str(caught.value))
+
+
+def test_card_route_refuses_a_plain_list(hw, settings, vision, shoot, patches):
+    """A colour fan is no card: one frame cannot show it."""
+    grid = default_card()
+    fan = ReferenceCard("RAL K7 (Test)", 1, len(grid.patches), grid.patches)
+    assert fan.is_list and not grid.is_list
+    hw.world.scene = CardScene(grid)
+    frame = hw.camera.capture()
+
+    refused = [
+        lambda: vision.calibrate(frame, fan),
+        lambda: vision.calibration_report(frame, fan),
+        lambda: vision.compare_forms(frame, fan),
+        lambda: vision.patch_colours(frame, fan, vision.calibrate(frame, grid)),
+        lambda: measure_repeatability(
+            hw.camera.capture, vision, vision.calibrate(frame, grid), fan, settings
+        ),
+    ]
+    for call in refused:
+        with pytest.raises(CalibrationError, match="single patches") as caught:
+            call()
+        assert caught.value.reason == "no_layout" and caught.value.patch is None
+        assert isinstance(caught.value, ValueError)
+    # Control has no sentence for the new reason yet and falls back to the plain one.
+    assert texts.card_problem(caught.value) == "Die Referenzkarte ist nicht auswertbar."
+
+    # The single-patch route takes the patches of either kind of reference.
+    for reference in (fan, grid):
+        calibrator = vision.start_patch_calibration(reference.name)
+        for patch in reference.patches:
+            calibrator.add_patch(shoot(patch.lab), patch.name, patch.lab)
+        assert calibrator.finish(holdout=False).calibration.residual_delta_e < 1.0

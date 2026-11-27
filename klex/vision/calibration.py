@@ -49,7 +49,14 @@ _EQUATIONS_PER_UNKNOWN = 2.0
 # only, say), and the matrix would be a guess in every other direction.
 _MIN_COLOUR_SPREAD = 0.03
 
-REASONS = ("not_flat", "too_small", "too_few_patches", "residual_too_high", "bad_frame")
+REASONS = (
+    "not_flat",
+    "too_small",
+    "too_few_patches",
+    "residual_too_high",
+    "bad_frame",
+    "no_layout",
+)
 
 
 class CalibrationError(ValueError):
@@ -262,8 +269,17 @@ def sample_patches(
     """Robust mean camera value of the inner pixels of every patch of a card.
 
     Raises ``CalibrationError`` if a patch is too small or not one flat
-    colour, which is what a card at the wrong place looks like.
+    colour, which is what a card at the wrong place looks like, and if the
+    reference is a plain list of patches.
     """
+    if card.is_list:
+        # A list would pass as a card of one row, and every "patch" would be
+        # read from a place where nothing is known to lie.
+        raise CalibrationError(
+            f"reference {card.name!r} is a plain list of patches and has no layout: "
+            "one frame cannot show it, use the calibration from single patches",
+            "no_layout",
+        )
     check_frame(frame)
     height, width = frame.shape[:2]
     return [

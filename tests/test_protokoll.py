@@ -12,7 +12,7 @@ from klex.api.db import CalibrationKind, Database
 from klex.color.reference import ReferenceCard
 from klex.config import Settings
 from klex.control import Mode, State
-from klex.hal import PumpCalibration
+from klex.hal import Component, PumpCalibration
 from klex.hal.sim import CardScene
 from klex.protokoll import (
     CHECKS,
@@ -259,6 +259,30 @@ def test_t13_measures_the_delay_of_the_live_status(device):
     assert float(facts["Grösste Verzögerung einer Statusmeldung"].split()[0]) < 1000
     (criterion,) = [c for c in entry.criteria if c.setting]
     assert criterion.setting == "protokoll.status_delay_s" and criterion.limit == "1 s"
+
+
+def test_t12_jammed_stirrer_step_passes_and_fails_when_nothing_sticks(device):
+    bench = device()
+    bench.steps = frozenset({"ausgang"})
+    entry = run_check(bench, CHECKS["T12"])
+    assert entry.result is Result.PASSED, (failed(entry), entry.notes)
+    assert len(entry.criteria) == 5
+    assert (
+        "Not-Aus drücken"
+        in dict(entry.facts)["Rührer lässt sich nicht abschalten (nur Simulator): Anzeige"]
+    )
+
+    class NothingSticks(SimPerson):
+        def now(self, text, act=None, delay_s=0.0):
+            if "klemmt" not in text:
+                super().now(text, act, delay_s)
+
+    bench = device(person=NothingSticks())
+    bench.steps = frozenset({"ausgang"})
+    entry = run_check(bench, CHECKS["T12"])
+    assert entry.result is Result.FAILED
+    assert bench.controller.status().state is State.IDLE
+    assert not bench.hw.world.output_jammed(Component.STIRRER)
 
 
 def test_t12_steps_can_be_run_alone(device):

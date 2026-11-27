@@ -967,6 +967,84 @@ def _t12_dashboard(bench: Bench, e: Entry) -> None:
         bench.restart()
 
 
+def _t12_output(bench: Bench, e: Entry) -> None:
+    """A stirrer output that cannot be switched off any more (F60, F63)."""
+    where = "Rührer lässt sich nicht abschalten (nur Simulator)"
+    if not bench.simulated:
+        # A real output cannot be made to stick without tampering with the wiring.
+        e.note(
+            f"{where}: am Gerät nicht nachstellbar, ohne in die Verkabelung einzugreifen. "
+            "Geprüft im Simulator; die Anweisung zum Not-Aus steht in docs/bedienung.md."
+        )
+        return
+    c = bench.controller
+    bench.require("pump", "sensor", "model")
+    patch, _ = bench.reachable_patch()
+    stirrer = Component.STIRRER
+    bench.person.do("Leeren Becher einsetzen.", act=_empty_cup)
+    _prepare_mix(bench, patch.lab, f"card:{patch.name}")
+    bench.on_state(
+        State.STIR,
+        lambda: bench.person.now(
+            "Das Relais des Rührers klemmt.",
+            act=lambda hw: hw.world.jam_output(stirrer),
+            delay_s=1.0,
+        ),
+    )
+    c.start_mix()
+    status = bench.wait()
+    alarm = status.alarm_text
+    e.fact(f"{where}: Anzeige", alarm)
+    alarmed = e.check(
+        f"{where}: Abbruch mit der Aufforderung, den Not-Aus zu drücken",
+        status.state is State.ABORT
+        and status.unsafe_actuators == (stirrer.value,)
+        and alarm is not None
+        and "Not-Aus drücken" in alarm
+        and status.reason_text == alarm,
+    )
+    if not alarmed:
+        bench.person.do("Relais wieder frei machen.", act=lambda hw: hw.world.free_output(stirrer))
+        return
+    shown = bench.person.see(
+        f"Zeigt das Statusdisplay «Abbruch» und «{alarm}»?",
+        truth=_display_shows(State.ABORT, alarm),
+    )
+    e.check(f"{where}: das Statusdisplay zeigt dieselbe Aufforderung", shown)
+    refused = None
+    try:
+        c.acknowledge()
+    except CommandError as error:
+        refused = str(error)
+    bench.wait()
+    e.check(
+        f"{where}: Quittieren wird abgelehnt, solange der Ausgang klemmt",
+        refused is not None
+        and refused.startswith("Quittieren ist noch nicht möglich.")
+        and c.status().state is State.ABORT,
+    )
+    bench.person.now("Not-Aus drücken!", act=lambda hw: hw.world.press_estop())
+    c.wait_until(lambda s: s.estop_pressed, bench.patience_s)
+    bench.wait()
+    stops = bench.person.see(
+        "Steht der Rührer, solange der Not-Aus gedrückt ist?",
+        truth=lambda hw: not hw.world.stirrer_turning(),
+    )
+    e.check(f"{where}: der Not-Aus hält den Rührer an", stops)
+    bench.person.do(
+        "Ursache beheben (Relais tauschen), dann den Not-Aus entriegeln.",
+        act=lambda hw: (hw.world.free_output(stirrer), hw.world.release_estop()),
+    )
+    c.wait_until(lambda s: not s.estop_pressed, bench.patience_s)
+    bench.wait()
+    c.acknowledge()
+    status = bench.wait()
+    e.check(
+        f"{where}: nach der Behebung lässt sich quittieren, das Gerät ist wieder im Leerlauf",
+        status.state is State.IDLE and status.alarm_text is None and bench.nothing_runs(),
+    )
+
+
 def t12(bench: Bench, e: Entry) -> None:
     if _wanted(bench, "sensor"):
         _t12_sensor(bench, e)
@@ -974,6 +1052,8 @@ def t12(bench: Bench, e: Entry) -> None:
         _t12_camera(bench, e)
     if _wanted(bench, "dashboard"):
         _t12_dashboard(bench, e)
+    if _wanted(bench, "ausgang"):
+        _t12_output(bench, e)
 
 
 # T13 -----------------------------------------------------------------------------
@@ -1323,7 +1403,7 @@ CHECKS: dict[str, Check] = {
         Check("T08", "Nicht erreichbare Farbe und Abbruchgrenzen", "F22, F44", t08),
         Check("T09", "Vermischung", "F33", t09),
         Check("T11", "Not-Aus", "F60 bis F62", t11),
-        Check("T12", "Störungen", "F63", t12, steps=("sensor", "kamera", "dashboard")),
+        Check("T12", "Störungen", "F63", t12, steps=("sensor", "kamera", "dashboard", "ausgang")),
         Check("T13", "Dashboard und Statusdisplay", "F02, F04, F05, Q06", t13),
         Check("T14", "Gesamtablauf und Zeit", "Q01, Gesamtablauf", t14),
         Check("T15", "Datenerfassung und Selbsttest", "F51, F52", t15),

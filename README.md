@@ -365,7 +365,7 @@ Das Statusdisplay am Gerät führt die Steuerung selbst aus demselben Status nac
 | `uv run python -m klex.protokoll liste` | alle Tests und Formulare |
 | `uv run python -m klex.protokoll T03 --wer "Name"` | ein Test |
 | `uv run python -m klex.protokoll alle` | T02 bis T09, T11 bis T15, T17 |
-| `uv run python -m klex.protokoll T12 --schritt kamera` | nur ein Schritt von T12 (`sensor`, `kamera`, `dashboard`) |
+| `uv run python -m klex.protokoll T12 --schritt kamera` | nur ein Schritt von T12 (`sensor`, `kamera`, `dashboard`, `ausgang`) |
 | `uv run python -m klex.protokoll T01` | leeres Formular (T01, T10, T16, T18, T19, T20) |
 
 Die Tests benutzen nur die Befehle der Steuerung, wie das Dashboard. Wo ein Mensch etwas tun oder ablesen muss (Becher wechseln, Messzylinder ablesen, Not-Aus drücken, Sensor abstecken), fragt das Programm am Gerät auf Deutsch und wartet. Im Simulator spielt der Simulator die Person, und ein frisches simuliertes Gerät wird zuerst kalibriert und trainiert. Für T13 und den Schritt `dashboard` von T12 startet das Programm den Webserver des Produkts selbst und misst an einem eigenen Anschluss, wann jede Statusmeldung eintrifft. Auf dem Pi muss der Dienst vorher angehalten sein (`sudo systemctl stop klex`), und die Befehle beginnen dort mit `.venv/bin/python -m klex.protokoll`.

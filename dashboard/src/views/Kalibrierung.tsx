@@ -4,6 +4,7 @@ import type { CalibrationEntry, Calibrations } from "../api";
 import { MODE_TEXT, day, deltaE, ml, num, when } from "../format";
 import { useLive } from "../live";
 import { CommandButton, Facts, Prompt, Section, Swatch } from "../parts/basics";
+import { Einzelfelder } from "./Einzelfelder";
 
 function useCalibrations(): Calibrations | null {
   const { status } = useLive();
@@ -258,7 +259,10 @@ function Sensor({ entry }: { entry?: CalibrationEntry }) {
             {step === "dark" ? "Dunkelwert messen" : step === "white" ? "Weisswert messen" : "Feld messen"}
           </CommandButton>
         </div>
-        <div className="card" style={{ gridTemplateColumns: `repeat(${info.card.columns}, 1fr)` }}>
+        <div
+          className="card"
+          style={{ gridTemplateColumns: `repeat(${info.card.is_list ? 6 : info.card.columns}, 1fr)` }}
+        >
           {info.card.patches.map((patch) => {
             const done = measured.has(patch.index);
             const next = step === "patch" && session.next_patch === patch.index;
@@ -293,19 +297,71 @@ function Sensor({ entry }: { entry?: CalibrationEntry }) {
   );
 }
 
+const WAY_TEXT = { patches: "mit Farbfächer (Einzelfelder)", card: "mit Referenzkarte" };
+
+/** One quiet line if the reference states its values for another observer. */
+function ReferenceNote() {
+  const { info } = useLive();
+  if (info.card.observer_matches) return null;
+  return (
+    <p className="facts">
+      Die Referenz «{info.card.name}» gibt ihre Werte für {info.card.stated_for} an · das Gerät rechnet
+      mit dem 2-Grad-Beobachter und verwendet die Werte unverändert, jede Restabweichung enthält
+      diesen Unterschied
+    </p>
+  );
+}
+
 function Camera({ entry }: { entry?: CalibrationEntry }) {
   const { status } = useLive();
-  const session = status.calibration?.kind === "camera" ? status.calibration : null;
-  if (session === null) {
-    return (
-      <Section title="Kamera" facts={quality(entry, "Farbfelder")}>
+  const session = status.calibration;
+  if (session?.kind === "camera_patches") return <Einzelfelder session={session} />;
+  if (session?.kind !== "camera") {
+    const patchesFirst = status.camera_calibration_default !== "card";
+    const fan = (
+      <div className="way" key="patches">
+        <p className="way-title">Mit Farbfächer (Einzelfelder)</p>
         <p className="text">
-          Eine Aufnahme der Referenzkarte in der Fotobox ergibt die Korrektur von Kamerawerten nach
-          CIELAB. Nach jedem Umbau an Kamera oder Beleuchtung neu kalibrieren.
+          Jeder Streifen des Farbfächers kommt einzeln an den Messort in der Fotobox und wird
+          aufgenommen. Für Referenzen ohne Raster, etwa einen RAL-Fächer.
         </p>
         <div className="actions">
-          <CommandButton command="start_camera_calibration">Kamera kalibrieren</CommandButton>
+          <CommandButton command="start_patch_calibration" kind={patchesFirst ? "primary" : "plain"}>
+            Mit Farbfächer kalibrieren
+          </CommandButton>
         </div>
+      </div>
+    );
+    const card = (
+      <div className="way" key="card">
+        <p className="way-title">Mit Referenzkarte</p>
+        <p className="text">
+          Eine einzige Aufnahme der ganzen Karte mit Raster. Die Karte muss das Bild füllen.
+        </p>
+        <div className="actions">
+          <CommandButton command="start_camera_calibration" kind={patchesFirst ? "plain" : "primary"}>
+            Mit Referenzkarte kalibrieren
+          </CommandButton>
+        </div>
+      </div>
+    );
+    const way = entry?.active?.way;
+    return (
+      <Section
+        title="Kamera"
+        facts={
+          <>
+            {quality(entry, "Farbfelder")}
+            {way && entry?.active_since && <p className="facts">Zuletzt kalibriert {WAY_TEXT[way]}</p>}
+          </>
+        }
+      >
+        <p className="text">
+          Die Kalibrierung ergibt die Korrektur von Kamerawerten nach CIELAB. Nach jedem Umbau an
+          Kamera oder Beleuchtung neu kalibrieren. Zwei Wege führen zum selben Ergebnis.
+        </p>
+        <div className="ways">{patchesFirst ? [fan, card] : [card, fan]}</div>
+        <ReferenceNote />
       </Section>
     );
   }
@@ -360,7 +416,7 @@ export function Kalibrierung() {
       )}
       {(mode === "calibrate_pump" || !mode.startsWith("calibrate")) && <Pumps entry={data?.pump} />}
       {(mode === "calibrate_sensor" || !mode.startsWith("calibrate")) && <Sensor entry={data?.sensor} />}
-      {(mode === "calibrate_camera" || !mode.startsWith("calibrate")) && <Camera entry={data?.camera} />}
+      {(mode.startsWith("calibrate_camera") || !mode.startsWith("calibrate")) && <Camera entry={data?.camera} />}
     </div>
   );
 }

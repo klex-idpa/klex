@@ -75,7 +75,7 @@ Abhängigkeiten laufen nur in eine Richtung: `api` (Webserver) nutzt `control`, 
 | `camera.repeat_delta_e` | 3.0 | F14, T04 |
 | `stirring.extra_stir_time_s` / `extra_stir_delta_e` | 10 s / 1.0 | T09 |
 | `model.repeat_mix_delta_e` | 3.0 | T17 |
-| `vision.min_colours` / `max_colours` | 3 / 5 | F12 |
+| `vision.max_colours` | 5 | F12 (obere Grenze; eine untere gibt es nicht) |
 | `model.train_fraction` | 0.8 | F20 |
 | `selftest.targets_per_run` | 3 | F52 |
 
@@ -510,7 +510,7 @@ colours = vision.dominant_colours(frame, calibration)  # F12
 |---|---|
 | `calibrate(frame, card) -> CameraCalibration` | Korrektur aus einem Bild einer Referenzkarte mit Raster. Wirft `CalibrationError` (ein `ValueError`), wenn die Karte nicht auswertbar ist (Gründe siehe unten). Für einzelne Farbfelder (Farbfächer) siehe «Kalibrierung aus Einzelfeldern». |
 | `to_lab(pixels, calibration) -> ndarray` | Kamera-RGB (`uint8`, Form (..., 3)) nach CIELAB, gleiche Form. Ohne Ausgleich des Randabfalls, weil die Bildpunkte keinen Ort haben. |
-| `dominant_colours(frame, calibration) -> list[DominantColour]` | drei bis fünf dominante Farben des Gegenstands, ohne den Boden der Fotobox. Weniger, wenn der Gegenstand nicht so viele verschiedene Farben hat. **Leere Liste, wenn kein Gegenstand in der Box liegt.** |
+| `dominant_colours(frame, calibration) -> list[DominantColour]` | die dominanten Farben des Gegenstands, ohne den Boden der Fotobox: so viele, wie der Gegenstand hat, höchstens `vision.max_colours` (5). Ein einfarbiger Gegenstand ergibt eine Farbe. **Leere Liste, wenn kein Gegenstand in der Box liegt.** |
 
 `DominantColour`: `lab`, `share` (Anteil an den Bildpunkten **des Gegenstands**, 0 bis 1; die Summe ist 1 abzüglich verworfener Kleinstflächen).
 
@@ -586,6 +586,7 @@ Ablauf: Karte in die Fotobox, ein Bild, `calibrate`.
 | `not_flat` | Feld ist nicht einfarbig (Streuung über `vision.patch_max_std`): Karte oder Farbfeld liegt nicht am eingestellten Ort. Weissbild: Box nicht leer oder ungleichmässig beleuchtet. | Nummer, beim Weissbild `None` |
 | `too_few_patches` | zu wenige brauchbare Felder (überbelichtete ab `vision.saturation_level` zählen nicht), oder die Felder liegen farblich zu nah beieinander (zum Beispiel nur Grautöne) | `None` |
 | `residual_too_high` | mittlere Restabweichung über `vision.max_calibration_delta_e` (5.0): falsche oder verdrehte Karte, leere Box, falsche Sollwerte | `None` |
+| `no_layout` | die Referenz ist eine Liste einzelner Felder (`card.is_list`) und hat kein Raster: `calibrate`, `calibration_report`, `compare_forms(frame, card)`, `patch_colours` und die Wiederholbarkeit mit Kartenbild lehnen sie ab. Stattdessen die Kalibrierung aus Einzelfeldern verwenden. | `None` |
 
 Mindestzahl brauchbarer Felder für die Matrix 3×3: 8 mit Karte (Randabfall wird mitbestimmt), 7 mit Einzelfeldern. Regel: doppelt so viele Gleichungen wie Unbekannte.
 
@@ -636,7 +637,7 @@ db.save_calibration(CalibrationKind.CAMERA, report.calibration.to_dict(), at=hw.
 
 Im Simulator: Der Boden der leeren Box ist ohne Weissbild in der Ecke um L 4 dunkler als in der Mitte, mit Weissbild um weniger als 0.1. Die Restabweichung auf ausgelassenen Feldern ist in beiden Fällen 0.57 (gleich wie mit Karte), ein Gegenstand mit drei Farben kommt in beiden Fällen innerhalb Delta E 2 zurück. Ein Bild der leeren Box genügt als Weissbild, solange der Boden sauber und gleichmässig hell ist; sonst ein weisses Blatt einlegen. `vision.correct_falloff = false` schaltet den Ausgleich ganz ab.
 
-**Referenzdaten.** `add_patch` braucht nur Name und CIELAB-Wert, also `Patch(name, lab)` aus `klex.color.reference`. Eine Liste beliebiger benannter Farben lässt sich schon heute als `ReferenceCard` mit `rows = 1` und `columns = Anzahl` in `data/referenzkarte.json` ablegen. Die Werte müssen auf der kleX-Skala stehen (D65, 2 Grad); Lichtart und Beobachter der Herstellerangabe speichert `ReferenceCard` noch nicht.
+**Referenzdaten.** `add_patch` braucht nur Name und CIELAB-Wert, also `Patch(name, lab)` aus `klex.color.reference`. Die Kalibrierung aus Einzelfeldern nimmt Felder aus beiden Arten von Referenz an: aus einer Liste (`card.is_list`, zum Beispiel ein Farbfächer) und aus einer Karte mit Raster, deren Felder einzeln aufgelegt werden. Die Kalibrierung mit einem Kartenbild nimmt nur eine Karte mit Raster an; eine Liste lehnt sie mit `reason = "no_layout"` ab, weil sie sonst als Karte mit einer Zeile gelesen würde. Die Werte stehen auf der kleX-Skala (siehe Kapitel 4).
 
 **Für die Steuerung (S4):** Beginn `vision.start_patch_calibration(name)`, pro Aufnahme `add_patch` (Fehler mit `reason` an den Benutzer, nächstes Feld erst nach Erfolg), freiwillig `set_flat`, Abschluss `finish()` sobald `can_finish`, speichern wie bisher. Die Kalibrierung mit einem Kartenbild (`calibrate`) bleibt daneben bestehen.
 
@@ -647,7 +648,7 @@ Im Simulator: Der Boden der leeren Box ist ohne Weissbild in der Ecke um L 4 dun
 3. **Gruppieren.** k-means in CIELAB mit `max_colours + vision.extra_clusters` Gruppen (fester Startwert, gleiches Bild ergibt gleiches Ergebnis). Gruppen, die näher als `vision.merge_delta_e` (5.0, gleich dem Grenzwert der Mischung) beieinander liegen, werden zusammengelegt, immer das nächste Paar zuerst. Gruppen unter `vision.min_share` (3 %) fallen weg, höchstens `vision.max_colours` bleiben.
 4. **Reihenfolge.** Grösster Anteil zuerst. Farben, deren Anteile sich um weniger als `vision.share_tie` (0.02) unterscheiden, werden nach Helligkeit geordnet (hellere zuerst), damit das Rauschen sie zwischen zwei Aufnahmen nicht vertauscht.
 
-Grenzen: Ein Teil des Gegenstands in der Farbe des Bodens wird nicht erkannt. `vision.min_colours` wird nicht erzwungen: Ein einfarbiger Gegenstand ergibt eine Farbe. Schatten des Gegenstands auf dem Boden kennt der Simulator nicht; ob sie am Gerät als eigene graue Farbe erscheinen, ist dort zu prüfen.
+Grenzen: Ein Teil des Gegenstands in der Farbe des Bodens wird nicht erkannt. F12 nennt drei bis fünf Farben; umgesetzt ist die obere Grenze. Eine untere gibt es nicht (die Einstellung `vision.min_colours` ist entfernt): Ein Gegenstand mit weniger als drei Farben liefert so viele, wie er hat, statt aufgeteilter Scheinfarben. Schatten des Gegenstands auf dem Boden kennt der Simulator nicht; ob sie am Gerät als eigene graue Farbe erscheinen, ist dort zu prüfen.
 
 ### Wiederholbarkeit (F14, T04)
 
@@ -860,7 +861,7 @@ Eine Zugabe, die den Becher über `max_volume_ml` füllen würde, wird vor dem D
 | Befehl | erlaubt | Wirkung |
 |---|---|---|
 | `abort()` | solange ein Ablauf arbeitet (`busy`); in Auswahl und Rezept; im Selbsttest zwischen zwei Zielfarben | Arbeitet ein Ablauf: Aktoren sofort aus, Zustand Abbruch, `end_reason = user_abort`, protokolliert. Wartet das Gerät nur auf den Benutzer: direkt zurück in Leerlauf (es muss nichts gesichert werden), ebenfalls protokolliert. |
-| `acknowledge()` | Abbruch, Not-Aus nicht mehr gedrückt | Hardware neu initialisieren (schärft die Aktoren), zurück in Leerlauf. Bleibt eine Komponente gestört, steht sie in `status.hardware_faults`. |
+| `acknowledge()` | Abbruch, Not-Aus nicht mehr gedrückt | Hardware neu initialisieren (schärft die Aktoren), zurück in Leerlauf. Bleibt eine Komponente gestört, steht sie in `status.hardware_faults`. Der Befehl wartet, bis die Initialisierung versucht wurde (in der Regel Millisekunden). Lässt sich danach ein Aktor nicht in Betrieb nehmen oder nicht abschalten, wird er mit `CommandError` und deutschem Grund abgelehnt und das Gerät bleibt in Abbruch (siehe «Ausgang lässt sich nicht abschalten»). |
 | `heartbeat()` | immer | Lebenszeichen des Dashboards, siehe unten |
 
 **Datenerfassung (F51)**
@@ -904,7 +905,7 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 | `start_pump_calibration(channel)` | Leerlauf | Modus `calibrate_pump` für einen Kanal |
 | `run_pump_calibration(seconds=None)` | kein Lauf ohne eingegebene Menge offen | Pumpe läuft feste Zeit. Ohne Angabe abwechselnd `dosing.calibration_run_s` und `dosing.calibration_short_run_s`: Erst zwei verschiedene Laufzeiten trennen Fördermenge und Nachlauf. |
 | `enter_pump_amount(measured_ml)` | nach einem Lauf | gemessene Menge; Fördermenge und Nachlauf werden aus allen Läufen neu berechnet |
-| `start_camera_calibration()` | Leerlauf | Modus `calibrate_camera` (ein Bild einer Karte mit Raster; für Einzelfelder siehe unten) |
+| `start_camera_calibration()` | Leerlauf, Referenz hat ein Raster | Modus `calibrate_camera` (ein Bild einer Karte mit Raster; für Einzelfelder siehe unten) Ist die geladene Referenz eine Liste einzelner Felder (`card.is_list`), steht der Befehl nicht in `allowed_commands` und wird mit dem Hinweis auf die Kalibrierung mit Einzelfeldern abgelehnt. |
 | `capture_camera_calibration()` | Modus `calibrate_camera` | Referenzkarte aufnehmen, Korrektur berechnen. Karte nicht auswertbar: `status.message` nennt den Grund, erneuter Versuch möglich, keine Störung. |
 | `start_sensor_calibration()` | Leerlauf | Modus `calibrate_sensor` |
 | `measure_sensor_step(patch=None)` | Modus `calibrate_sensor` | misst den anstehenden Schritt: Dunkelwert (LED aus), Weisswert, dann Feld um Feld der Karte. `patch` wählt ein Feld ausser der Reihe oder misst es neu. |
@@ -955,7 +956,7 @@ Meldungen in `status.message`, alle deutsch, keine ist eine Störung, jeder Schr
 
 Die Gründe kommen aus `CalibrationError.reason` und `.patch` der Bildverarbeitung (`klex.control.texts.calibration_problem`), auch bei der Kalibrierung mit Karte («Die Referenzkarte ist nicht auswertbar: Farbfeld 3 ...»). Der englische Fehlertext steht im Ereignisprotokoll.
 
-**Welche Kamerakalibrierung das Dashboard zuerst anbietet:** `status.camera_calibration_default`, `"patches"` (Standard) oder `"card"`, aus der Einstellung `control.camera_calibration_default`. Die andere bleibt erreichbar.
+**Welche Kamerakalibrierung das Dashboard zuerst anbietet:** `status.camera_calibration_default`, `"patches"` (Standard) oder `"card"`, aus der Einstellung `control.camera_calibration_default`. Die andere bleibt erreichbar. Ist die geladene Referenz eine Liste einzelner Felder, lautet der Wert unabhängig von der Einstellung `"patches"`, weil nur dieser Ablauf zu einer Liste passt.
 
 **Kamera und Sensor bleiben zwei getrennte Abläufe**, auch wenn beide dieselbe Referenzliste abarbeiten. Die Kamera sieht das Feld in der Fotobox, der Sensor an der Messposition über dem Becher: Ein Feld liegt nie an beiden Orten zugleich. Ein gemeinsamer Durchgang hiesse, jedes Feld zweimal umzulegen und zwei Abläufe mit eigenen Fehlern und eigenem Abschluss zu verschränken. Getrennt arbeitet der Benutzer den Fächer zweimal durch, jedes Mal an einem Ort; die Reihenfolge der Felder ist in beiden Abläufen dieselbe.
 
@@ -979,13 +980,16 @@ Die Gründe kommen aus `CalibrationError.reason` und `.patch` der Bildverarbeitu
 | `candidates` | dominante Farben nach dem Erfassen (`DominantColour`) |
 | `recipe` | `Recipe` der Erstmischung mit `expected_delta_e` und `reachable` |
 | `cup_ml` | Becherinhalt laut Buchführung, fünf Werte; `cup_total_ml` die Summe |
+| `cup_uncertain` | `True`: Die Buchführung des Bechers gilt nicht mehr, weil sich eine Pumpe nicht sicher abschalten liess. Der Becher ist zu verwerfen. Bleibt bis zum erfolgreichen Quittieren. |
 | `last_measurement`, `last_delta_e` | letzte Messung und ihr Delta E zur Zielfarbe |
 | `last_channels` | dieselbe Messung als zehn normierte Sensorwerte (wie `DataPoint.channels`), sonst `None` |
 | `history` | Durchgänge des laufenden Vorgangs (`RoundInfo`: `number`, `dosed_ml`, `cup_ml`, `measured`, `delta_e`, `outcome`, `duration_s`). Für das Delta E pro Durchgang und das Soll-Ist-Farbfeld. |
 | `run_id` | Vorgang in der Datenbank |
-| `end_reason`, `reason_text` | Grund für Fertig oder Abbruch (`EndReason`) und derselbe als deutscher Text, bei einer Störung mit der Komponente. Texte der Endgründe: `klex.control.END_REASON_TEXT`. |
+| `end_reason`, `reason_text` | Grund für Fertig oder Abbruch (`EndReason`) und derselbe als deutscher Text, bei einer Störung mit der Komponente. Texte der Endgründe: `klex.control.END_REASON_TEXT`. Solange ein Aktor sich nicht sicher abschalten lässt, steht hier stattdessen `alarm_text`, damit die Handlungsanweisung überall erscheint, wo der Grund gezeigt wird. |
 | `fault` | `FaultInfo` der Störung, die zum Abbruch führte: `source` (Komponente, `dashboard` oder `internal`), `kind` (`missing`, `timeout`, `io`, `connection`, `internal`), `message` (deutsch), `detail` (englisch, technisch) |
 | `estop_pressed` | Not-Aus ist im Moment gedrückt |
+| `unsafe_actuators` | Aktoren (`pumps`, `stirrer`), bei denen nicht sicher ist, dass sie aus sind; leer im Normalbetrieb |
+| `alarm_text` | deutsche Handlungsanweisung dazu («... Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist.»), sonst `None`. In jeder Ansicht deutlich zu zeigen. |
 | `hardware_faults` | Störungen, die beim Start oder beim letzten Quittieren gefunden wurden |
 | `calibrated` | Datum der gültigen Kalibrierung je Art (`pump`, `camera`, `sensor`), `None` wenn keine vorliegt |
 | `data_capture`, `selftest`, `calibration` | Angaben zum offenen Ablauf, sonst `None` |
@@ -1011,6 +1015,14 @@ Das Statusdisplay (F04) führt die Steuerung selbst aus dem Status nach: Zustand
 **Not-Aus (F61, F62).** Wirkt in jedem Zustand, auch im Leerlauf. Der Status behält den eingefrorenen Vorgang (Rezept, Durchgang, Becherinhalt, letzte Messung, `history`), dieselben Angaben stehen in `details` des Ereignisses `emergency_stop`. Solange der Taster gedrückt ist, ist kein Befehl erlaubt (`allowed_commands` leer). Nach dem Entriegeln bleibt das Gerät in Abbruch, erlaubt ist nur `acknowledge`.
 
 **Störungen (F63).** Sensor oder Kamera antworten nicht oder zu spät, ein Pumpenlauf endet unerwartet, die Verbindung zum Dashboard reisst ab, ein unerwarteter Fehler im Ablauf: sicherer Halt wie oben mit `end_reason = fault` und `status.fault`. Vor jedem Ablauf, der dosiert, werden Pumpen, Rührer, Sensor und Not-Aus-Eingang abgefragt; fehlt etwas, endet der Ablauf, bevor eine Pumpe läuft. Eine Komponente, die beim Start oder beim letzten Quittieren fehlte (`status.hardware_faults`), gilt bis zum nächsten Quittieren als gestört, auch wenn sie inzwischen wieder antwortet: Ihr Treiber wurde nie in Betrieb genommen. Ein Ablauf, der sie braucht, endet mit der Störung dieser Komponente (zum Beispiel «Störung Kamera: keine Antwort»); nach dem Beheben quittiert der Benutzer, und die Komponente wird initialisiert.
+
+**Ausgang lässt sich nicht abschalten (F60, F63).** Der schlimmste Fall: Eine Pumpe oder der Rührer läuft weiter, obwohl die Software abgeschaltet hat (toter Bus, klemmender Schalter). Dann hilft nur der Not-Aus, weil er die Versorgung trennt.
+
+- **Erkennung.** Jede Störung der Pumpen oder des Rührers gilt als «nicht sicher aus», gleich welcher Art (`missing`, `timeout`, `io`) und gleich woher sie kommt: aus einem Pumpenlauf, vom Ausschalten des Rührers, von `hw.check()` nach jedem Halt (weil `safe_stop()` nie wirft, auch wenn es nicht abschalten konnte) oder von `hw.initialise()` beim Start und beim Quittieren. Die Schnittstelle der Hardware unterscheidet «antwortet falsch» nicht von «liess sich nicht abschalten»; der englische Meldungstext wird nicht ausgewertet. Die Steuerung nimmt deshalb den ungünstigeren Fall an.
+- **Anzeige.** `status.unsafe_actuators` nennt die Aktoren, `status.alarm_text` die Anweisung. Dieselbe Anweisung steht in `status.reason_text`, auf dem Statusdisplay (anstelle des Grunds) und einmal als Ereignis `fault` im Protokoll (`details`: `unsafe_actuators`, `cup_uncertain`). Texte: «Die Pumpen lassen sich nicht sicher abschalten. Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist.» und «Der Rührer lässt sich nicht sicher abschalten. Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist.» Sind die Pumpen betroffen, folgt «Der Becherinhalt ist unbekannt: Becher verwerfen.»
+- **Zustand.** Das Gerät geht in Abbruch, auch wenn die Störung schon beim Start besteht, und bleibt dort. Erlaubt ist nur `acknowledge`, und das wird abgelehnt, solange ein Aktor sich nicht initialisieren lässt oder `hw.check()` ihn noch meldet: «Quittieren ist noch nicht möglich. Die Pumpen lassen sich nicht sicher abschalten. Sofort Not-Aus drücken ...». Erst wenn der Ausgang wieder frei ist und ein neues Quittieren gelingt, wechselt das Gerät in Leerlauf; dabei werden die Ausgänge abgeschaltet und `unsafe_actuators`, `alarm_text` und `cup_uncertain` gelöscht. Wird der Not-Aus zu früh entriegelt, läuft der Aktor wieder an; die Anweisung bleibt deshalb bis zum gelungenen Quittieren stehen.
+- **Buchführung.** Was eine Pumpe nach einem gescheiterten Abschalten fördert, ist unbekannt. `status.cup_uncertain` ist dann `True`, ebenso `cup_uncertain` in den `details` des Ereignisses zum Halt. Die gebuchten Mengen (`cup_ml`, der gespeicherte Durchgang) sind die bis zum Abschaltbefehl und gelten nur noch als Untergrenze.
+
 
 **Verbindung zum Dashboard.** S5 ruft `controller.heartbeat()` regelmässig auf, solange mindestens ein Dashboard verbunden ist (Vorschlag: jede Sekunde, ausgelöst durch die Lebenszeichen des Browsers). Jeder Befehl zählt ebenfalls als Lebenszeichen. Bleibt es länger als `control.heartbeat_timeout_s` (5 s) aus, **während ein Ablauf arbeitet** (`busy`), ist das die Störung «Verbindung zum Dashboard verloren». Ohne arbeitenden Ablauf hat ein stilles Dashboard keine Folgen. `heartbeat_timeout_s = 0` schaltet die Überwachung ab (Tests, Vorführung).
 
@@ -1121,12 +1133,12 @@ Gruppe `api` (keine Werte aus dem Pflichtenheft):
 
 | Adresse | Inhalt |
 |---|---|
-| `GET /api/info` | was sich im Betrieb nicht ändert: Kanäle, Grenzwerte, Referenzkarte, Texte der Endgründe und Aufforderungen, `simulated`, `heartbeat_interval_s`, Liste der Befehle |
+| `GET /api/info` | was sich im Betrieb nicht ändert: Kanäle, Grenzwerte, Referenzkarte (mit `illuminant`, `observer`, `observer_matches`, `stated_for` und `is_list` aus Abschnitt 4), Texte der Endgründe und Aufforderungen, `simulated`, `heartbeat_interval_s`, Liste der Befehle |
 | `GET /api/runs?limit=50&offset=0&series=` | Vorgänge, neueste zuerst, jeder mit `rounds` und `end_reason_text` (F45) |
 | `GET /api/runs/<id>` | ein Vorgang mit `rounds` und seinen `events`; 404, wenn es ihn nicht gibt |
 | `GET /api/events?limit=100&kind=` | Ereignisprotokoll, neueste zuerst |
 | `GET /api/data-points?limit=100&series=` | `total`, `series` (Anzahl Becher) und die neuesten Datenpunkte (F51) |
-| `GET /api/calibrations` | je Art (`pump`, `camera`, `sensor`): `active_since`, `active` (Güte: Fördermenge und Nachlauf je Kanal, oder Anzahl Felder und `residual_delta_e`), `unreadable`, `history`; bei den Pumpen zusätzlich `channel_dates` (Datum je Kanal) |
+| `GET /api/calibrations` | je Art (`pump`, `camera`, `sensor`): `active_since`, `active` (Güte: Fördermenge und Nachlauf je Kanal, oder Anzahl Felder und `residual_delta_e`; bei der Kamera `way` = `patches` oder `card`, wenn die Notiz des gespeicherten Eintrags den Weg nennt, sonst fehlt das Feld), `unreadable`, `history`; bei den Pumpen zusätzlich `channel_dates` (Datum je Kanal) |
 | `GET /api/model` | Modell in Betrieb, Vergleich der beiden Varianten aus `data/exports/modellvergleich.json` (`report`, sonst `null`), Anzahl Datenpunkte (F24, T06) |
 
 Farben kommen überall als `{"L", "a", "b", "hex"}`, Zeitpunkte als ISO-Text. `limit` wird auf `api.max_page_size` begrenzt.
@@ -1162,9 +1174,24 @@ Vier Ansichten (`#/mischen`, `#/betriebsarten`, `#/kalibrierung`, `#/protokoll`)
 
 ### Simulator-Bedienfeld
 
-Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
+Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/jam`, `/mishap`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
 
-Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken und entriegeln, Gegenstand oder Referenzkarte in die Fotobox legen, ein Farbfeld unter den Sensor halten, einen leeren Becher einsetzen, eine Komponente ausfallen lassen. Es wirkt nur auf die virtuelle Welt (`hw.world`), nie auf die Hardware-Schnittstellen. Der «Helfer» (Standard: ein) erledigt die Handgriffe, die ein Befehl voraussetzt, unmittelbar bevor der Befehl an die Steuerung geht (frischer Becher vor `start_mix`, Karte vor `capture_camera_calibration`, das verlangte Farbfeld vor `measure_sensor_step`). In der Pumpenkalibrierung zeigt das Dashboard, was wirklich im Messbecher ist, damit man den Wert eintragen kann.
+Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken und entriegeln, Gegenstand oder Referenzkarte in die Fotobox legen, ein Farbfeld unter den Sensor halten, einen leeren Becher einsetzen, eine Komponente ausfallen lassen. Es wirkt nur auf die virtuelle Welt (`hw.world`), nie auf die Hardware-Schnittstellen. Der «Helfer» (Standard: ein) erledigt die Handgriffe, die ein Befehl voraussetzt, unmittelbar bevor der Befehl an die Steuerung geht (frischer Becher vor `start_mix`, Karte vor `capture_camera_calibration`, leere Fotobox vor `capture_flat_frame`, das verlangte Farbfeld am Messort vor `capture_patch`, das verlangte Farbfeld unter dem Sensor vor `measure_sensor_step`). In der Pumpenkalibrierung zeigt das Dashboard, was wirklich im Messbecher ist, damit man den Wert eintragen kann.
+
+**Kamerakalibrierung aus Einzelfeldern im Simulator.** `/scene` kennt neben `object`, `card` und `empty` die Fotobox mit einem einzelnen Streifen des Farbfächers am Messort: `{"kind": "patch", "patch": <Index>}` (ein einfarbiger Gegenstand, der 30 % des Bilds bedeckt, wie in den Tests der Bildverarbeitung) und `{"kind": "overexposed"}` (ein Streifen, heller als die Kamera aufnehmen kann). `/mishap` plant eine Panne für den nächsten Handgriff des Helfers, einmalig: `{"kind": "flat"}` (beim nächsten Weissbild liegt noch der Gegenstand in der Box), `{"kind": "patch"}` (das nächste Farbfeld ist überbelichtet), `{"kind": null}` hebt sie auf. So lassen sich die Hinweise der Steuerung auch mit eingeschaltetem Helfer zeigen. Mit `--demo` stammt die gespeicherte Kamerakalibrierung aus dem Weg, den `control.camera_calibration_default` nennt (Standard: Einzelfelder mit Weissbild).
+
+`/jam` mit `{"component": "pumps" | "stirrer", "jammed": true | false}` ruft `hw.world.jam_output` und `free_output` auf: ein Ausgang, der sich nicht mehr abschalten lässt (Abschnitt 3). Das Feld zeigt nur die Schaltflächen; was das Gerät daraufhin meldet, bestimmt die Steuerung.
+
+### Ansicht Kalibrierung, Kamera
+
+Im Leerlauf stehen beide Wege nebeneinander, der aus `status.camera_calibration_default` zuerst und hervorgehoben: «Mit Farbfächer (Einzelfelder)» (`start_patch_calibration`) und «Mit Referenzkarte» (`start_camera_calibration`). Gibt die Referenz ihre Werte für einen anderen Beobachter an (`observer_matches == False`), steht darunter und im Ablauf eine ruhige Zeile dazu. Eine Referenz ohne Raster (`is_list`) lässt sich im Simulator nicht als Karte einlegen.
+
+Der Ablauf mit Farbfächer (`status.calibration.kind == "camera_patches"`):
+
+- Oben, beim Scrollen der Liste mitlaufend: der anstehende Schritt mit **einer** grossen Schaltfläche. Zuerst das Weissbild (`capture_flat_frame`, daneben `skip_flat_frame`), danach das nächste Feld mit Farbfeld und Namen (`calibration.next_patch_name`, `capture_patch` ohne Argument). Direkt darunter erscheint `status.message` als Hinweis; keine dieser Meldungen wird als Störung gezeigt.
+- Kopfzeile: «n von m nötigen Feldern brauchbar» (`usable`, `needed`), aufgenommene Felder, Stand des Weissbilds.
+- Liste aller Felder der Referenz: Farbfeld des Sollwerts, Name, Zustand (offen, aufgenommen, überbelichtet), nach dem Abschluss die Restabweichung. Je Feld «Aufnehmen» oder «Wiederholen» (`capture_patch` mit `patch`) und «Entfernen» (`remove_patch`).
+- «Kalibrierung berechnen und speichern» (`finish_patch_calibration`), «Weissbild wiederholen», «Beenden» (`end_session`). Nach dem Abschluss bleiben «Gespeichert und in Betrieb», mittlere und grösste Restabweichung stehen, bis der Benutzer den Ablauf verlässt; ändert er danach ein Feld, steht dort «Geändert seit dem letzten Speichern».
 
 ## 14. Testprotokoll (`klex.protokoll`)
 
@@ -1174,7 +1201,7 @@ Gebaut von S7. Führt die Tests aus Kapitel 8 mit Softwareteil durch und schreib
 uv run python -m klex.protokoll liste
 uv run python -m klex.protokoll T03 --wer "Name"
 uv run python -m klex.protokoll alle [--optik shares|path]
-uv run python -m klex.protokoll T12 --schritt sensor   # oder kamera, dashboard
+uv run python -m klex.protokoll T12 --schritt sensor   # oder kamera, dashboard, ausgang
 uv run python -m klex.protokoll T01            # leeres Formular
 uv run python -m klex.protokoll formulare
 ```
@@ -1192,6 +1219,8 @@ Rückgabewert 0, wenn jeder durchgeführte Test bestanden ist, sonst 1; 2 bei ei
 | `Person` | die Person am Gerät: `do` (etwas tun, dann bestätigen), `now` (jetzt etwas tun, ohne Bestätigung), `read` (Zahl ablesen), `see` (Ja-Nein-Frage). `ConsolePerson` fragt auf der Konsole, `SimPerson` lässt den Simulator handeln und antworten |
 
 **T04 in zwei Varianten.** Ist die Referenz eine Liste (`card.is_list`, Farbfächer) oder wurde die gültige Kamerakalibrierung aus Einzelfeldern erstellt (Vermerk `single patches` der gespeicherten Kalibrierung), verlangt T04 `camera.repeat_patches` Felder nacheinander am Messort und wertet jede Aufnahme mit `vision.patch_colour` aus. Sonst bleibt es bei `klex.vision.repeatability` mit einem Bild der Rasterkarte. Beide ergeben denselben `RepeatabilityReport`. Die Vorbereitung des simulierten Geräts kalibriert die Kamera auf dem Weg, den `control.camera_calibration_default` nennt.
+
+**T12, Schritt `ausgang`.** Nur im Simulator: Während des Rührens klemmt der Ausgang des Rührers (`hw.world.jam_output(Component.STIRRER)`). Geprüft wird, was Abschnitt 12 unter «Ausgang lässt sich nicht abschalten» verspricht: Abbruch mit der Aufforderung zum Not-Aus in `status.alarm_text`, `reason_text` und auf dem Display, Quittieren abgelehnt, der Not-Aus hält den Rührer an, nach dem Freigeben gelingt das Quittieren. Am Gerät trägt der Schritt nur eine Bemerkung ein, weil sich ein echter Ausgang ohne Eingriff in die Verkabelung nicht festsetzen lässt.
 
 **Echtes Gerät.** Aufruf am Pi mit `.venv/bin/python -m klex.protokoll ...` (nicht `uv run`). Das Programm benutzt die Datenbank und die Kalibrierungen des Geräts. Der Dienst `klex` muss angehalten sein. Fehlt eine Kalibrierung oder das Modell, wird der Test als «nicht durchgeführt» eingetragen. Datenpunkte, die ein Test erzeugt (T05, T09, T15, T17 über die Datenerfassung, T07, T08, T11, T12, T14 als Durchgänge), bleiben in der Datenbank; ihre Serie beginnt mit der Test-ID oder `run-`.
 

@@ -99,7 +99,7 @@ function Notes() {
           nichts.
         </div>
       )}
-      {status.message !== null && status.state !== "Rezept" && (
+      {status.message !== null && status.state !== "Rezept" && status.mode !== "calibrate_camera_patches" && (
         <div className="note" role="status">
           {status.message}
         </div>

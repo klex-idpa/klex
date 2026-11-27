@@ -55,7 +55,16 @@ def _calibration_summary(record: CalibrationRecord) -> dict[str, Any]:
         keys = ("flow_ml_per_s", "afterflow_ml")
     else:
         keys = ("method", "n_patches", "residual_delta_e", "card")
-    return {key: data[key] for key in keys if key in data}
+    summary = {key: data[key] for key in keys if key in data}
+    if record.kind is CalibrationKind.CAMERA:
+        # Both ways give the same kind of calibration; only the note of the
+        # stored record tells which one it was. No note, no claim.
+        note = record.note.lower()
+        if "single patches" in note:
+            summary["way"] = "patches"
+        elif "card frame" in note:
+            summary["way"] = "card"
+    return summary
 
 
 def _pump_channel_dates(history: list[CalibrationRecord], channels: int) -> list[str | None]:
@@ -151,6 +160,14 @@ def create_app(controller: Controller) -> FastAPI:
             "heartbeat_interval_s": api.heartbeat_interval_s,
             "card": {
                 "name": controller.card.name,
+                # What the manufacturer stated the values for. A reference
+                # for another observer is used unconverted; the dashboard says so.
+                "illuminant": controller.card.illuminant,
+                "observer": controller.card.observer,
+                "observer_matches": controller.card.observer_matches,
+                "stated_for": controller.card.stated_for,
+                # A plain list of single patches (colour fan) has no grid.
+                "is_list": controller.card.is_list,
                 "rows": controller.card.rows,
                 "columns": controller.card.columns,
                 "patches": [

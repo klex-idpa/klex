@@ -58,29 +58,46 @@ Hinweise:
 
 ## 3. Software installieren
 
-Am Pi anmelden (`ssh <Benutzer>@klex.local`), dann:
+Am Pi anmelden (`ssh <Benutzer>@klex.local`), zuerst den Deploy-Key einrichten (nach dem Kasten beschrieben), dann:
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone https://github.com/klex-idpa/klex.git
+git clone git@github.com:klex-idpa/klex.git   # braucht den Deploy-Key, siehe unten
 cd klex
 ./deploy/install.sh
-sudo reboot
 ```
 
-Das Repository ist privat: Für `git clone` braucht der Pi einen Zugang (Deploy-Key oder persönliches Token).
+Das Repository ist privat. Der Pi des Teams liest es mit einem **Deploy-Key**: einem SSH-Schlüssel, der nur für dieses eine Repository gilt und nur lesen darf. Einrichten, einmal:
 
-Auf einem frischen System ist I2C ausgeschaltet (am Gerät des Teams so gesehen); `python3-smbus2` ist schon vorhanden. `install.sh` installiert die Systempakete (picamera2, smbus2, gpiozero, lgpio, spidev), schaltet I2C und SPI ein (`sudo raspi-config nonint do_i2c 0`; `/dev/i2c-1` erschien am Gerät des Teams danach ohne Neustart, einmal beobachtet), legt die Python-Umgebung an, richtet den Dienst `klex` und die tägliche Datensicherung ein. Das Skript kann beliebig oft wiederholt werden.
+1. Am Pi einen Schlüssel erzeugen und den öffentlichen Teil anzeigen:
 
-Nach dem Neustart prüfen:
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/klex_deploy -N "" -C "kleX Pi"
+   cat ~/.ssh/klex_deploy.pub
+   ```
+2. Auf GitHub im Repository unter *Settings, Deploy keys, Add deploy key* den öffentlichen Teil eintragen, ohne Schreibrecht. In der Organisation `klex-idpa` müssen Deploy-Keys erlaubt sein (*Organization settings, Deploy keys*); ohne diese Einstellung fehlt der Knopf.
+3. Am Pi dem Schlüssel das Repository zuordnen, in `~/.ssh/config`:
+
+   ```
+   Host github.com
+       IdentityFile ~/.ssh/klex_deploy
+       IdentitiesOnly yes
+   ```
+4. Klonen über SSH statt HTTPS: `git clone git@github.com:klex-idpa/klex.git`. Danach folgt `~/klex` dem Zweig `main` (`git -C ~/klex status`), und ein Update ist `git pull`.
+
+Ohne Internet am Pi (im eigenen WLAN `kleX`) geht es auch umgekehrt: Am Laptop mit Zugang zum Repository den Stand holen und per SSH auf den Pi schieben, zum Beispiel `git push <Benutzer>@10.42.0.1:klex main:main` in ein Repository am Pi, das Pushes in den ausgecheckten Zweig erlaubt (`git -C ~/klex config receive.denyCurrentBranch updateInstead`). Danach am Pi `./deploy/install.sh` und `sudo systemctl restart klex`.
+
+`install.sh` installiert die Systempakete (picamera2, smbus2, gpiozero, lgpio, spidev), schaltet I2C und SPI ein (`sudo raspi-config nonint do_i2c 0` und `do_spi 0`), legt die Python-Umgebung an, richtet den Dienst `klex` und die tägliche Datensicherung ein. Das Skript kann beliebig oft wiederholt werden. Am Schluss sagt es, ob ein Neustart nötig ist. Auf dem echten Gerät (Raspberry Pi OS mit Debian 13) war er es nicht: Auf dem frischen System war I2C aus und `python3-smbus2` schon vorhanden; nach dem Skript waren `/dev/i2c-1` und `/dev/spidev0.0` sofort da, und der Benutzer war schon in allen Gruppen.
+
+Danach prüfen:
 
 ```bash
 /usr/sbin/i2cdetect -y 1       # erwartet: 39 (Farbsensor), 40 und 70 (PCA9685)
 .venv/bin/python -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info())"   # erwartet: imx708
-systemctl status klex          # Dienst läuft
+systemctl is-enabled klex      # enabled: startet ab dem nächsten Einschalten
 ```
 
-`i2cdetect` liegt in `/usr/sbin` und ist für einen normalen Benutzer nicht im Suchpfad (am Gerät des Teams: «command not found»), deshalb der volle Pfad. Ohne angeschlossene Bauteile zeigt der Scan nur `--`, und `global_camera_info()` gibt `[]` zurück.
+`i2cdetect` liegt in `/usr/sbin`, das bei einem normalen Benutzer nicht im Suchpfad steht (ohne Pfad: «command not found»). Mit dem vollen Pfad läuft es ohne `sudo`, weil der Benutzer in der Gruppe `i2c` ist. Ohne angeschlossene Bauteile zeigt der Scan nur `--`, und `global_camera_info()` gibt `[]` zurück.
 
 ## 4. Inbetriebnahme: jede Komponente einzeln
 
@@ -222,7 +239,7 @@ Dashboard und Statusdisplay zeigen eine Störung auf Deutsch («Störung Farbsen
 | Störung Pumpen: keine Antwort | `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `/usr/sbin/i2cdetect -y 1` |
 | Störung Farbsensor: keine Antwort | `sensor: missing` | AS7341 antwortet nicht: Kabel, Adresse 0x39 |
 | Störung Farbsensor: fehlerhafte Antwort | `sensor: io (AS7341 saturated ...)` | zu hell: `sensor.gain` oder `sensor.led_current_ma` senken |
-| Störung Kamera: keine Antwort | `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` (falls installiert) zeigt, ob das System die Kamera sieht |
+| Störung Kamera: keine Antwort | `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` zeigt, ob das System die Kamera sieht |
 | Störung Kamera: fehlerhafte Antwort | `camera: io (camera does not hold the fixed settings ...)` | die Kamera übernimmt einen festen Wert nicht: `tools/kameratest.py` zeigt, welchen |
 | Störung Not-Aus-Eingang, oder dauernd «Not-Aus betätigt» | `estop: ...` | Meldekontakt offen: Taster entriegeln, Kabel und Öffner prüfen |
 | Störung: Verbindung zum Dashboard verloren | | Laptop hat das WLAN `kleX` verlassen oder der Browser wurde während eines Ablaufs geschlossen: neu verbinden, quittieren |
@@ -237,7 +254,7 @@ Nach dem Beheben einer Störung im Dashboard **quittieren**: Erst dann nimmt die
 
 ## 8. Am Gerät zu bestätigen
 
-Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit dem genannten Schritt geprüft.
+Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit dem genannten Schritt geprüft. Was am echten Gerät schon geprüft ist, steht mit Datum und Befehl dabei (Raspberry Pi 5 Model B Rev 1.1, Debian 13, Kernel 6.18, Python 3.13.5, libcamera 0.7.2).
 
 **Pumpen (DFR0523 am PCA9685)**
 
@@ -256,7 +273,7 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 
 **Not-Aus**
 
-- [ ] Not-Aus FIT0156: mit dem Multimeter bestimmt, welcher Kontaktblock öffnet. Der Meldekontakt ist ein Öffner nach GND an GPIO 27. Kabel abziehen liest sich als «gedrückt». (`notaustest.py`)
+- [ ] Not-Aus FIT0156: mit dem Multimeter bestimmt, welcher Kontaktblock öffnet. Der Meldekontakt ist ein Öffner nach GND an GPIO 27. Kabel abziehen liest sich als «gedrückt». (`notaustest.py`) Teilweise bestätigt am 27.11.2026: Ohne angeschlossenen Kontakt liest sich GPIO 27 als «GEDRÜCKT», der offene Kreis ist also sicher; der GPIO-Zugriff über lgpio funktioniert auf dem Pi 5. Offen: der echte Taster.
 
 **Farbsensor (AS7341)**
 
@@ -266,10 +283,10 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 
 **Kamera (Camera Module 3)**
 
-- [ ] Alle Controls aus Kapitel 8 der Schnittstellen werden auf dem Pi 5 angenommen, `AfMode` als Zahl 0 genügt. (`kameratest.py`: keine Fehlermeldung, keine «ABWEICHUNG»)
+- [ ] Alle Controls aus Kapitel 8 der Schnittstellen werden auf dem Pi 5 angenommen, `AfMode` als Zahl 0 genügt. (`kameratest.py`: keine Fehlermeldung, keine «ABWEICHUNG») Teilweise bestätigt am 27.11.2026: Alle 13 Namen gibt es in der installierten libcamera, und `AfModeEnum.Manual` ist 0. Offen: ob die angeschlossene Kamera sie übernimmt.
 - [ ] Rot ist rot: Format «BGR888» liefert R, G, B. (`kameratest.py`, etwas Rotes ins Bild halten)
 - [ ] Drei Bilder derselben Szene sind gleich: keine Automatik mehr aktiv, auch nicht die nachgeführte Randabschattung (`rpi.alsc`, `n_iter = 0`).
-- [x] Die Abstimmungsdateien liegen unter `/usr/share/libcamera/ipa/rpi/pisp/`: `imx708.json`, `imx708_wide.json` und die beiden `_noir`-Varianten (`ls /usr/share/libcamera/ipa/rpi/pisp/imx708*.json`). Welche gilt, hängt vom Kameramodul ab; die Kamera war noch nicht angeschlossen (`Picamera2.global_camera_info()` ergab `[]`).
+- [x] Die Abstimmungsdatei heisst auf dem Pi `imx708.json` (bei der Weitwinkel-Variante `imx708_wide.json`; dazu gibt es die beiden `_noir`-Varianten, `ls /usr/share/libcamera/ipa/rpi/pisp/imx708*.json`). Bestätigt am 27.11.2026: picamera2 lädt auf dem Pi 5 `/usr/share/libcamera/ipa/rpi/pisp/imx708.json`, darin `rpi.contrast.ce_enable = 1` und `rpi.alsc.n_iter = 100`, die der Treiber auf 0 setzt (`Picamera2.load_tuning_file("imx708.json")`). Welche Datei gilt, hängt vom Kameramodul ab; die Kamera war noch nicht angeschlossen (`Picamera2.global_camera_info()` ergab `[]`).
 
 **Display**
 
@@ -279,12 +296,11 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 **System**
 
 - [x] System: Raspberry Pi 5 Model B Rev 1.1, Debian 13 (trixie), Kernel 6.18.50+rpt-rpi-2712, Python 3.13.5 (`cat /proc/device-tree/model`, `grep PRETTY /etc/os-release`, `uname -r`, `/usr/bin/python3 --version`).
-- [x] `sudo raspi-config nonint do_i2c 0` schaltet I2C ein; `/dev/i2c-1` erschien ohne Neustart (einmal beobachtet). `python3-smbus2` ist auf dem frischen System vorhanden. Nach der Installation sind I2C und SPI an (`sudo raspi-config nonint get_i2c` und `get_spi` ergeben `0`), `/dev/i2c-1`, `/dev/spidev0.0` und `/dev/spidev0.1` sind da (`ls -la /dev/i2c-* /dev/spidev*`).
-- [x] `./deploy/install.sh` ist auf dem Gerät des Teams durchgelaufen: Dienst und Sicherung sind eingerichtet (`systemctl is-enabled klex.service klex-backup.timer` ergibt zweimal `enabled`), der Benutzer ist in den Gruppen `gpio`, `i2c`, `spi` und `video` (`id`).
+- [x] `./deploy/install.sh` läuft auf dem frischen System durch; `raspi-config nonint do_i2c 0` und `do_spi 0` schalten die Busse ein. Bestätigt am 27.11.2026: `/dev/i2c-1`, `/dev/spidev0.0` und `/dev/spidev0.1` entstanden ohne Neustart (`ls -la /dev/i2c-* /dev/spidev*`), `raspi-config nonint get_i2c` und `get_spi` ergeben 0, der Benutzer war schon in `i2c`, `spi`, `gpio` und `video` (`id`), Dienst und Sicherung sind eingerichtet (`systemctl is-enabled klex.service klex-backup.timer` ergibt zweimal `enabled`). `python3-smbus2` war auf dem frischen System schon vorhanden.
 - [x] Systempakete: python3-picamera2 0.3.39, python3-libcamera 0.7.2, python3-smbus2 0.4.3, python3-gpiozero 2.0.1, python3-lgpio 0.2.2, python3-spidev 3.6, i2c-tools 4.4 (`dpkg-query -W python3-picamera2 ...`). uv 0.13.10 liegt in `~/.local/bin` (`~/.local/bin/uv --version`).
-- [x] Die Python-Umgebung sitzt auf dem Python des Systems mit seinen Paketen (`head -5 ~/klex/.venv/pyvenv.cfg`: `home = /usr/bin`, `version_info = 3.13.5`, `include-system-site-packages = true`), und alle Treiberbibliotheken lassen sich zusammen mit numpy und OpenCV laden (`.venv/bin/python -c "import picamera2, smbus2, gpiozero, lgpio, spidev, cv2, numpy, klex"`). Ob picamera2 mit diesem numpy ein Bild liefert, zeigt erst `kameratest.py` mit angeschlossener Kamera.
+- [x] Die Python-Umgebung mit Systempaketen funktioniert: picamera2 aus apt arbeitet mit dem numpy aus der Umgebung zusammen. Bestätigt am 27.11.2026 für das Laden: Die Umgebung läuft auf `/usr/bin/python3` 3.13.5 mit Systempaketen (`head -5 ~/klex/.venv/pyvenv.cfg`: `home = /usr/bin`, `include-system-site-packages = true`); libcamera, picamera2, simplejpeg und av (gebaut für numpy 2.2 aus apt) laden mit numpy 2.5.5 aus der Umgebung, ebenso smbus2, gpiozero, lgpio, spidev und OpenCV (`.venv/bin/python -c "import picamera2, smbus2, gpiozero, lgpio, spidev, cv2, numpy, klex"`). Eine echte Aufnahme prüfen die Punkte zur Kamera.
 - [ ] `./deploy/wlan-ap.sh`: Das WLAN `kleX` erscheint, der Laptop erhält eine Adresse, das Dashboard ist unter `http://10.42.0.1` (Port 80) erreichbar, auch nach einem Neustart (T13).
-- [ ] Der Dienst darf Port 80 öffnen. Sonst gilt als Ausweg `http://10.42.0.1:8000`: in `/etc/systemd/system/klex.service` die Zeile `Environment=KLEX_PORT=80` entfernen, `sudo systemctl daemon-reload`, `sudo systemctl restart klex`.
-- [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04). Stand: eingerichtet und aktiviert, seit der Installation aber noch nie gestartet, weil der Pi seither nicht neu gestartet wurde (`systemctl show klex.service -p ActiveState`: `inactive`, `journalctl -u klex`: keine Einträge). Der Dienst trägt `KLEX_PORT=80` und `AmbientCapabilities=CAP_NET_BIND_SERVICE` (`grep -E '^(Environment|AmbientCap)' /etc/systemd/system/klex.service`).
+- [x] Der Dienst darf Port 80 öffnen. Bestätigt am 27.11.2026: Mit `AmbientCapabilities=CAP_NET_BIND_SERVICE` öffnet der normale Benutzer Port 80, ohne die Zeile verweigert der Kernel (`sudo systemd-run --wait --pipe -p User=<Benutzer> -p AmbientCapabilities=CAP_NET_BIND_SERVICE ...`). Der Dienst trägt `KLEX_PORT=80` und diese Zeile (`grep -E '^(Environment|AmbientCap)' /etc/systemd/system/klex.service`). Falls es trotzdem einmal klemmt, gilt als Ausweg `http://10.42.0.1:8000`: in `/etc/systemd/system/klex.service` die Zeile `Environment=KLEX_PORT=80` entfernen, `sudo systemctl daemon-reload`, `sudo systemctl restart klex`.
+- [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04). Stand 27.11.2026: eingerichtet und aktiviert, seit der Installation aber noch nicht gestartet (`systemctl show klex.service -p ActiveState`: `inactive`, `journalctl -u klex`: keine Einträge).
 - [ ] Der LED-Streifen der Fotobox leuchtet nach dem Einschalten von selbst mit voller Helligkeit und bleibt gleich hell.
-- [x] Die Sicherung läuft: Der Zeitgeber ist aktiv, das erste Archiv `klex-backup_2026-11-27_181857.tar.gz` liegt in `~/klex-backup/` (`systemctl list-timers klex-backup.timer`, `ls ~/klex-backup`). Weil `data/` noch leer ist, enthält es erst die Softwareversion und die Meldungen des Diensts (`tar -tzf ...`).
+- [x] Die Sicherung läuft: Nach zehn Minuten liegt ein Archiv in `~/klex-backup/`. Bestätigt am 27.11.2026: zehn Minuten nach dem Einschalten lief `klex-backup.service` und schrieb `klex-backup_2026-11-27_181857.tar.gz` (`systemctl list-timers klex-backup.timer`, `journalctl -u klex-backup`, `ls ~/klex-backup`). Weil `data/` noch leer war, enthält es erst die Softwareversion und die Meldungen des Diensts (`tar -tzf ...`).

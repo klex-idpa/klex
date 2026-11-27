@@ -68,14 +68,51 @@ export function SimPanel() {
             <span className="sim-name">Fotobox</span>
             <select
               className="input"
-              value={sim.scene}
-              onChange={(event) => send("scene", { kind: event.target.value })}
+              value={sim.scene === "patch" ? `patch:${sim.scene_patch}` : sim.scene}
+              onChange={(event) => {
+                const value = event.target.value;
+                send(
+                  "scene",
+                  value.startsWith("patch:") ? { kind: "patch", patch: Number(value.slice(6)) } : { kind: value },
+                );
+              }}
             >
               <option value="object">Gegenstand mit vier Farben</option>
-              <option value="card">Referenzkarte</option>
+              {!info.card.is_list && <option value="card">Referenzkarte</option>}
               <option value="empty">leer</option>
+              <option value="overexposed">Farbfeld, überbelichtet</option>
+              {info.card.patches.map((patch) => (
+                <option key={patch.index} value={`patch:${patch.index}`}>
+                  Farbfeld {patch.name}
+                </option>
+              ))}
             </select>
           </label>
+
+          <div className="sim-row">
+            <span className="sim-name">Panne</span>
+            <span className="sim-value">
+              {sim.mishap === "flat"
+                ? "Beim nächsten Weissbild liegt noch etwas in der Box"
+                : sim.mishap === "patch"
+                  ? "Das nächste Farbfeld ist überbelichtet"
+                  : "keine geplant"}
+            </span>
+            <button
+              type="button"
+              className="button button-plain"
+              onClick={() => send("mishap", { kind: sim.mishap === "flat" ? null : "flat" })}
+            >
+              {sim.mishap === "flat" ? "Doch nicht" : "Box nicht leer beim Weissbild"}
+            </button>
+            <button
+              type="button"
+              className="button button-plain"
+              onClick={() => send("mishap", { kind: sim.mishap === "patch" ? null : "patch" })}
+            >
+              {sim.mishap === "patch" ? "Doch nicht" : "Nächstes Farbfeld überbelichtet"}
+            </button>
+          </div>
 
           <label className="sim-row">
             <span className="sim-name">Unter dem Sensor</span>
@@ -122,6 +159,27 @@ export function SimPanel() {
             </p>
           )}
 
+          <div className="sim-row">
+            <span className="sim-name">Ausgang klemmt</span>
+            <span className="sim-value">
+              Lässt sich nicht mehr abschalten, nur der Not-Aus trennt die Versorgung
+            </span>
+            {(["pumps", "stirrer"] as const).map((component) => {
+              const jammed = sim.jammed.includes(component);
+              const name = component === "pumps" ? "Pumpen" : "Rührer";
+              return (
+                <button
+                  key={component}
+                  type="button"
+                  className="button button-plain"
+                  onClick={() => send("jam", { component, jammed: !jammed })}
+                >
+                  {jammed ? `${name}: Ausgang wieder lösen` : `${name}: Ausgang klemmen lassen`}
+                </button>
+              );
+            })}
+          </div>
+
           <label className="sim-check">
             <input
               type="checkbox"
@@ -129,8 +187,8 @@ export function SimPanel() {
               onChange={(event) => send("assist", { enabled: event.target.checked })}
             />
             <span>
-              Helfer: erledigt die Handgriffe selbst (frischer Becher, Karte in die Fotobox, Farbfeld
-              unter den Sensor)
+              Helfer: erledigt die Handgriffe selbst (frischer Becher, Karte oder Farbfeld in die
+              Fotobox, Farbfeld unter den Sensor)
             </span>
           </label>
         </div>

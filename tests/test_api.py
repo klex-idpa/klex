@@ -16,9 +16,10 @@ from klex.api import server
 from klex.api.app import STATIC_DIR, create_app
 from klex.api.commands import COMMANDS
 from klex.api.db import CalibrationKind, Database
+from klex.color.reference import ReferenceCard
 from klex.config import Settings
 from klex.control import Command, Controller, State
-from klex.hal.interfaces import Hardware
+from klex.hal.interfaces import Component, Hardware
 
 TARGET_HEX = "#b9a26a"
 
@@ -652,6 +653,132 @@ def test_simulator_routes_act_on_the_virtual_world(rig, client):
     assert client.post("/api/sim/fault", json={"component": "sensor"}).json()["faults"] == {}
 
 
+def patch_flow(rig, client, name: str, body: dict | None = None) -> dict:
+    assert command(client, name, body).status_code == 200
+    return rig.wait(60).to_dict()
+
+
+def test_camera_calibration_from_single_patches_with_the_simulated_user(rigs):
+    """F11, F53: the whole flow of the colour fan over HTTP, hints included."""
+    rig = rigs.make(calibrated=False)
+    with serve(rig) as client:
+        status = client.get("/api/status").json()
+        assert status["camera_calibration_default"] == "patches"
+        assert "capture" not in status["allowed_commands"]
+        status = patch_flow(rig, client, "start_patch_calibration")
+        assert status["mode"] == "calibrate_camera_patches" and status["prompt"] == "flat_frame"
+        assert status["calibration"]["flat"] == "pending"
+        assert command(client, "capture_patch").status_code == 409  # flat frame first
+
+        # Something was left in the box: a hint, no fault, and the step repeats.
+        assert client.post("/api/sim/mishap", json={"kind": "flat"}).json()["mishap"] == "flat"
+        status = patch_flow(rig, client, "capture_flat_frame")
+        assert status["message"].startswith("Das Weissbild ist nicht brauchbar")
+        assert status["state"] == "Leerlauf" and status["fault"] is None
+        assert status["calibration"]["flat"] == "pending"
+        assert client.get("/api/sim").json()["mishap"] is None  # happens once
+        status = patch_flow(rig, client, "capture_flat_frame")
+        assert status["message"] is None and status["calibration"]["flat"] == "done"
+        assert client.get("/api/sim").json()["scene"] == "empty"
+
+        # An overexposed strip is taken but does not count.
+        client.post("/api/sim/mishap", json={"kind": "patch"})
+        status = patch_flow(rig, client, "capture_patch")
+        assert "überbelichtet" in status["message"] and status["fault"] is None
+        assert status["calibration"]["patches"][0]["state"] == "saturated"
+        assert status["calibration"]["usable"] == 0
+        assert client.get("/api/sim").json()["scene"] == "overexposed"
+        status = patch_flow(rig, client, "capture_patch", {"patch": 0})  # repeated
+        assert status["calibration"]["patches"][0]["state"] == "ok"
+        sim = client.get("/api/sim").json()
+        assert sim["scene"] == "patch" and sim["scene_patch"] == 0
+
+        # Out of order and removed again.
+        status = patch_flow(rig, client, "capture_patch", {"patch": 23})
+        assert status["calibration"]["patches_measured"] == [0, 23]
+        assert command(client, "remove_patch", {"patch": 23}).status_code == 200
+        assert command(client, "remove_patch", {"patch": 23}).status_code == 409
+        assert command(client, "finish_patch_calibration").status_code == 409
+
+        while client.get("/api/status").json()["calibration"]["next_patch"] is not None:
+            status = patch_flow(rig, client, "capture_patch")
+            assert status["message"] is None
+        info = status["calibration"]
+        assert info["usable"] == info["patches_total"] == 24 and info["can_finish"]
+        assert "finish_patch_calibration" in status["allowed_commands"]
+        assert "save_calibration" not in status["allowed_commands"]
+
+        status = patch_flow(rig, client, "finish_patch_calibration")
+        info = status["calibration"]
+        assert info["saved"] and status["message"].startswith("Kamerakalibrierung gespeichert")
+        assert info["residual_delta_e"] < 3 and info["max_delta_e"] >= info["residual_delta_e"]
+        assert all(p["delta_e"] is not None for p in info["patches"])
+        assert status["mode"] == "calibrate_camera_patches"  # stays open for repeats
+        camera = client.get("/api/calibrations").json()["camera"]
+        assert camera["active"]["way"] == "patches" and camera["active"]["n_patches"] == 24
+
+        # Leaving puts the object back, and the calibration is in use.
+        assert command(client, "end_session").status_code == 200
+        assert client.get("/api/sim").json()["scene"] == "object"
+        status = patch_flow(rig, client, "capture")
+        assert status["state"] == "Auswahl" and len(status["candidates"]) == 4
+        found = sorted(c["lab"]["L"] for c in status["candidates"])
+        assert found == pytest.approx(sorted([49.6, 77.6, 44.2, 59.6]), abs=3.0)
+
+
+def test_simulator_scenes_for_single_patches(rig, client):
+    assert client.post("/api/sim/scene", json={"kind": "patch", "patch": 5}).json() == {
+        **client.get("/api/sim").json(),
+        "scene": "patch",
+        "scene_patch": 5,
+    }
+    assert client.post("/api/sim/scene", json={"kind": "patch"}).status_code == 422
+    assert client.post("/api/sim/scene", json={"kind": "patch", "patch": 99}).status_code == 422
+    sim = client.post("/api/sim/scene", json={"kind": "overexposed"}).json()
+    assert sim["scene"] == "overexposed" and sim["scene_patch"] is None
+    assert client.post("/api/sim/mishap", json={"kind": "patch"}).json()["mishap"] == "patch"
+    assert client.post("/api/sim/mishap", json={}).json()["mishap"] is None
+    assert client.post("/api/sim/mishap", json={"kind": "fire"}).status_code == 422
+
+
+def test_the_way_of_a_camera_calibration_is_only_named_if_the_record_tells(rig, client):
+    # The rig stored its camera calibration without a note.
+    camera = client.get("/api/calibrations").json()["camera"]
+    assert "way" not in camera["active"] and camera["active"]["residual_delta_e"] < 5
+
+
+def test_info_names_illuminant_and_observer_only_if_the_reference_states_them(rig, client):
+    card = client.get("/api/info").json()["card"]
+    assert card["illuminant"] == "D65" and card["observer"] == "2"
+    assert card["observer_matches"] is True and card["is_list"] is False
+    fan = ReferenceCard.from_stated(
+        "RAL K7", 1, 4, rig.controller.card.patches[:4], illuminant="D50", observer="10"
+    )
+    rig.controller.card = fan
+    card = client.get("/api/info").json()["card"]
+    assert card["observer_matches"] is False and card["stated_for"] == "D50, 10°"
+    assert card["is_list"] is True and len(card["patches"]) == 4
+    # A list has no layout: it cannot be laid into the box as a card.
+    assert client.post("/api/sim/scene", json={"kind": "card"}).status_code == 422
+    assert client.post("/api/sim/scene", json={"kind": "patch", "patch": 3}).status_code == 200
+
+
+def test_simulator_can_jam_an_output(rig, client):
+    assert client.get("/api/sim").json()["jammed"] == []
+    sim = client.post("/api/sim/jam", json={"component": "stirrer", "jammed": True}).json()
+    assert sim["jammed"] == ["stirrer"] and rig.hw.world.output_jammed(Component.STIRRER)
+    sim = client.post("/api/sim/jam", json={"component": "pumps", "jammed": True}).json()
+    assert sim["jammed"] == ["pumps", "stirrer"]
+    client.post("/api/sim/jam", json={"component": "stirrer", "jammed": False})
+    assert (
+        client.post("/api/sim/jam", json={"component": "pumps", "jammed": False}).json()["jammed"]
+        == []
+    )
+    assert (
+        client.post("/api/sim/jam", json={"component": "sensor", "jammed": True}).status_code == 422
+    )
+
+
 def test_without_the_helper_the_world_is_left_alone(rig, client):
     client.post("/api/sim/assist", json={"enabled": False})
     rig.hw.world.fill_cup((0, 0, 0, 0, 5))
@@ -678,7 +805,7 @@ def test_no_simulator_routes_on_a_device_that_is_not_simulated(rigs):
         with TestClient(create_app(controller)) as client:
             assert client.get("/api/info").json()["simulated"] is False
             assert client.get("/api/sim").status_code == 404
-            for path in ("estop", "scene", "cup", "sensor", "fault", "assist"):
+            for path in ("estop", "scene", "cup", "sensor", "fault", "assist", "mishap", "jam"):
                 assert client.post(f"/api/sim/{path}", json={}).status_code in (404, 405)
             assert not any("/api/sim" in getattr(r, "path", "") for r in client.app.routes)
             assert command(client, "set_target", {"hex": TARGET_HEX}).status_code == 200
@@ -738,6 +865,8 @@ def test_build_controller_for_the_simulator(tmp_path: Path, monkeypatch):
         controller.shutdown()
     db = Database(settings.paths.database)
     assert {c.kind for c in db.list_calibrations()} == set(CalibrationKind)
+    # The camera calibration of the demo comes from the default way: single patches.
+    assert "single patches" in db.latest_calibration(CalibrationKind.CAMERA).note
     # A second start keeps what is there.
     assert server.seed_demo_calibrations(settings, db, controller.hw.world.config) is False
 

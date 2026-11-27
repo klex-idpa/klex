@@ -152,7 +152,7 @@ So trägt das Team die Werte ein:
 
 Zwei Wege führen zur selben Kamerakalibrierung. Für den Farbfächer gilt Weg A. Weg B bleibt für eine Karte mit Raster.
 
-> Das Dashboard bietet zuerst Weg A an (Einstellung `control.camera_calibration_default`). Die Ansicht dafür wird gerade gebaut: **Die Bezeichnungen der Schaltflächen in Weg A sind vorläufig** und werden hier nachgeführt. Die Schritte, die Aufforderungen und die Meldungen des Geräts stimmen.
+> Im Abschnitt **Kamera** der Ansicht Kalibrierung stehen beide Wege nebeneinander: «Mit Farbfächer (Einzelfelder)» und «Mit Referenzkarte». Der empfohlene steht zuerst; das ist Weg A, ausser `control.camera_calibration_default` ist auf `card` gestellt. **Ist die Referenz eine Liste** (`"rows": 1` in `referenzkarte.json`, wie beim Fächer), gilt immer Weg A: Die Kalibrierung mit einer Karte lehnt das Gerät dann ab («Die geladene Referenz ist eine Liste einzelner Farbfelder ohne Raster. Bitte die Kamerakalibrierung mit Einzelfeldern verwenden.»), und die Einstellung spielt keine Rolle.
 
 ### Weg A: einzelne Farbfelder (Farbfächer)
 
@@ -170,13 +170,13 @@ Zwei Wege führen zur selben Kamerakalibrierung. Für den Farbfächer gilt Weg A
 
 **Die Kalibrierung.**
 
-1. Kamerakalibrierung aus Einzelfeldern beginnen (Ansicht Kalibrierung, Abschnitt Kamera).
-2. **Weissbild.** Das Gerät fordert auf: «Fotobox leeren und Weissbild aufnehmen (empfohlen) oder überspringen». Fotobox leeren, Tür schliessen, Weissbild aufnehmen. Aus diesem Bild des leeren Bodens bestimmt die Software, wie stark das Bild zum Rand hin dunkler wird. Ohne Weissbild stimmen die Farben nur am Messort; ein Gegenstand, der bis zum Bildrand reicht, wird am Rand zu dunkel gemessen. Darum nicht überspringen. Ist der Boden fleckig oder ungleichmässig hell, ein weisses Blatt einlegen.
-3. **Farbfeld um Farbfeld.** Das Gerät nennt das nächste Feld mit seiner Bezeichnung: «Farbfeld in der Fotobox an den Messort legen und aufnehmen». Den Streifen an die Markierung legen, Tür schliessen, aufnehmen. Das Gerät wertet das Bild sofort aus und führt mit, wie viele brauchbare Felder vorliegen und wie viele mindestens nötig sind.
-4. Weiter, bis alle Felder der Liste aufgenommen sind. Ein Feld lässt sich jederzeit noch einmal aufnehmen (ersetzt die frühere Aufnahme) oder wieder entfernen, zum Beispiel nach einem falschen Streifen.
-5. **Abschliessen**, sobald mindestens 7 brauchbare Felder vorliegen, besser erst nach allen. Die Software berechnet die Korrektur, **speichert sie sofort mit Datum** und verwendet sie. Sie zeigt den mittleren Restfehler und die Abweichung jedes einzelnen Felds.
-6. Die Abweichungen je Feld ansehen. Ein einzelnes Feld mit deutlich grösserem Wert als die anderen ist verdächtig: falscher Streifen, Tippfehler im Sollwert, Glanzlicht. Dieses Feld neu aufnehmen oder entfernen und noch einmal abschliessen. Der Ablauf bleibt dafür offen.
-7. Ablauf beenden. Vor dem ersten Abschluss wird nichts gespeichert; die bisherige Kalibrierung bleibt dann gültig.
+1. Im Abschnitt **Kamera**, Kasten «Mit Farbfächer (Einzelfelder)», auf «Mit Farbfächer kalibrieren».
+2. **Weissbild.** Das Gerät fordert auf: «Fotobox leeren und Weissbild aufnehmen (empfohlen) oder überspringen». Fotobox leeren, Tür schliessen, «Weissbild aufnehmen». Aus diesem Bild des leeren Bodens bestimmt die Software, wie stark das Bild zum Rand hin dunkler wird. Ohne Weissbild stimmen die Farben nur am Messort; ein Gegenstand, der bis zum Bildrand reicht, wird am Rand zu dunkel gemessen. Darum nicht «Ohne Weissbild weiter» wählen. Ist der Boden fleckig oder ungleichmässig hell, ein weisses Blatt einlegen.
+3. **Farbfeld um Farbfeld.** Das Gerät nennt das nächste Feld mit seiner Bezeichnung und zeigt seine Farbe: «Feld «Name» einlegen». Den Streifen an die Markierung legen, sodass er den Messort ganz bedeckt, Tür schliessen, «Feld «Name» aufnehmen». Das Gerät wertet das Bild sofort aus und führt mit, wie viele brauchbare Felder vorliegen und wie viele mindestens nötig sind.
+4. Weiter, bis «Alle Felder sind aufgenommen» erscheint. In der Liste der Felder lässt sich jedes Feld mit «Wiederholen» noch einmal aufnehmen (ersetzt die frühere Aufnahme) oder wieder entfernen, zum Beispiel nach einem falschen Streifen. «Weissbild wiederholen» nimmt das Weissbild neu auf (nach «Ohne Weissbild weiter»: «Weissbild nachholen»).
+5. **«Kalibrierung berechnen und speichern»**, sobald mindestens 7 brauchbare Felder vorliegen, besser erst nach allen. Die Software berechnet die Korrektur, **speichert sie sofort mit Datum** und verwendet sie. Sie zeigt den mittleren Restfehler und die Abweichung jedes einzelnen Felds.
+6. Die Abweichungen je Feld ansehen. Ein einzelnes Feld mit deutlich grösserem Wert als die anderen ist verdächtig: falscher Streifen, Tippfehler im Sollwert, Glanzlicht. Dieses Feld neu aufnehmen oder entfernen und «Neu berechnen und speichern». Der Ablauf bleibt dafür offen; «Geändert seit dem letzten Speichern» zeigt, dass eine Änderung noch nicht gespeichert ist, «Gespeichert und in Betrieb», dass sie gilt.
+7. «Kalibrierung abschliessen» schliesst den Ablauf. Wurde noch nicht gespeichert, heisst der Knopf «Beenden ohne Speichern», und die bisherige Kalibrierung bleibt gültig.
 
 Was zu erwarten ist: im Simulator ein mittlerer Restfehler um Delta E 0,5. Am Gerät sind Werte bis etwa 2 gut. Über 5 lehnt die Software die Kalibrierung ab.
 
@@ -194,14 +194,14 @@ Keine dieser Meldungen ist eine Störung; jeder Schritt lässt sich wiederholen:
 
 Für eine Referenzkarte, deren Felder in Zeilen und Spalten liegen und die als Ganzes in ein Bild passt. `data/referenzkarte.json` beschreibt dann das Raster (`rows` und `columns` der Karte, Felder zeilenweise von links oben).
 
-1. Im Abschnitt **Kamera** auf «Kamera kalibrieren».
+1. Im Abschnitt **Kamera**, Kasten «Mit Referenzkarte», auf «Mit Referenzkarte kalibrieren».
 2. Referenzfarbkarte in die Fotobox legen. Sie muss an dem Ort liegen, den `vision.card_region` beschreibt (Standard: Die Karte füllt das ganze Bild; sonst die vier Anteile links, oben, rechts, unten in `data/klex.toml` eintragen). Es gibt keine automatische Kartenerkennung. Tür schliessen.
 3. «Referenzkarte aufnehmen». Die Software berechnet die Korrektur und zeigt den **Restfehler** in Delta E (die mittlere Abweichung auf den Feldern der Karte).
 4. Ist der Restfehler klein, «Kalibrierung speichern». Sonst die Lage der Karte korrigieren und «Erneut aufnehmen».
 
 Gelingt es nicht, meldet das Gerät «Die Referenzkarte ist nicht auswertbar» mit dem Grund (Feld nicht einfarbig oder zu klein: Karte liegt nicht am eingestellten Ort; zu wenige brauchbare Felder: Bild überbelichtet; Aufnahmen passen nicht zu den Sollwerten: falsche oder verdrehte Karte, leere Fotobox).
 
-Mit einem Fächer (`rows` = 1) ist Weg B nicht brauchbar: Ein Bild kann nicht alle Streifen in einem Raster zeigen.
+Mit einem Fächer (`"rows": 1`) ist Weg B nicht möglich: Ein Bild kann nicht alle Streifen in einem Raster zeigen, und das Gerät lehnt die Kalibrierung mit Karte dann ab.
 
 ### Prüfung (T04)
 

@@ -147,14 +147,26 @@ Bei jeder Störung hält das Gerät sicher an: Pumpen und Rührer aus, Zustand A
 | Störung Farbsensor: fehlerhafte Antwort | Messung übersteuert (zu hell) oder Übertragungsfehler | Abschirmung schliessen; bleibt es, Verstärkung senken (`docs/installation.md`) |
 | Störung Kamera: keine Antwort | Kamera nicht verbunden | Gerät **ausschalten**, Flachbandkabel prüfen, einschalten. Mit eingegebener Zielfarbe lässt sich auch ohne Kamera mischen |
 | Störung Kamera: fehlerhafte Antwort | Kamera hält die festen Einstellungen nicht | `docs/installation.md`, Fehlersuche |
-| Störung Pumpen: keine Antwort | Pumpenansteuerung (PCA9685) nicht verbunden | Kabel prüfen |
+| Die Pumpen lassen sich nicht sicher abschalten. Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist. Der Becherinhalt ist unbekannt: Becher verwerfen. | eine Störung der Pumpen (Pumpenansteuerung PCA9685 antwortet nicht oder fehlerhaft, auch beim Einschalten). Die Software kann dann nicht sicher sein, dass eine Pumpe steht | Abschnitt «Ausgang lässt sich nicht abschalten» unten |
 | Störung: Pumpenlauf unerwartet beendet | eine Pumpe wurde angehalten, ohne dass die Software es veranlasst hat | Versorgung der Pumpen und Not-Aus prüfen |
-| Störung Rührer | Schaltausgang des Rührers nicht ansprechbar | Kabel prüfen |
-| **(Platz für die Meldung «Ausgang lässt sich nicht abschalten», Text folgt)** | eine Pumpe oder der Rührer lässt sich von der Software nicht ausschalten. Das Verhalten wird gerade geändert: Das Gerät bleibt im Zustand Abbruch und fordert auf, den Not-Aus zu drücken | **Not-Aus drücken.** Der genaue Wortlaut der Meldung und das Vorgehen danach werden hier nachgetragen |
+| Der Rührer lässt sich nicht sicher abschalten. Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist. | eine Störung des Rührers (Schaltausgang nicht ansprechbar). Die Software kann dann nicht sicher sein, dass er aus ist | Abschnitt «Ausgang lässt sich nicht abschalten» unten |
+| Quittieren ist noch nicht möglich. Die Pumpen lassen sich nicht sicher abschalten. ... (oder «Der Rührer ...») | Quittieren wurde abgelehnt, weil die Pumpen oder der Rührer sich noch immer nicht in Betrieb nehmen lassen | Not-Aus gedrückt lassen, Ursache weiter suchen; erst nach der Behebung wieder quittieren |
 | Störung Not-Aus-Eingang | der Eingang ist nicht lesbar | Gerät neu starten; bleibt es, Verkabelung prüfen |
 | Störung: Verbindung zum Dashboard verloren | während eines Ablaufs länger als 5 s kein Dashboard verbunden | Laptop wieder mit dem WLAN `kleX` verbinden, Dashboard öffnen, quittieren |
 | Störung: Interner Fehler der Steuerung | Fehler in der Software | quittieren; Zeitpunkt notieren und die Meldungen sichern (Abschnitt 10) |
 | Vorgang durch Neustart unterbrochen | das Gerät wurde während eines Vorgangs ausgeschaltet | nichts; nur ein Eintrag im Protokoll |
+
+### Ausgang lässt sich nicht abschalten
+
+Der schlimmste Fall: Eine Pumpe oder der Rührer läuft womöglich weiter, obwohl die Software abgeschaltet hat (zum Beispiel ein abgerissenes Kabel zur Pumpenansteuerung oder ein klemmendes Relais). Dann kann nur der Not-Aus helfen, weil er die Versorgung trennt. Das Gerät zeigt die Meldung rot in jeder Ansicht und auf dem Statusdisplay, bleibt im Zustand Abbruch und nimmt keinen anderen Befehl an.
+
+1. **Sofort den Not-Aus drücken und gedrückt lassen.** Er bleibt gedrückt, bis der Fehler behoben ist. Wird er zu früh entriegelt, läuft die Pumpe oder der Rührer wieder an.
+2. **Die Versorgung trennen**: Netzteil der Pumpen ausschalten oder ausstecken. Erst dann an Kabeln und Bauteilen arbeiten.
+3. **Ursache suchen**: Kabel und Stecker der Pumpenansteuerung (PCA9685, I2C) und des Relais prüfen, `docs/installation.md`, Abschnitt Fehlersuche.
+4. **Becher verwerfen**, wenn die Meldung die Pumpen nennt: Was nach dem gescheiterten Abschalten noch gefördert wurde, ist unbekannt. Die Mengen im Protokoll gelten nur noch als Untergrenze.
+5. Erst nach der Behebung: Versorgung wieder einschalten, Not-Aus entriegeln und **«Quittieren»**. Das Gerät prüft Pumpen und Rührer dabei neu. Lässt sich einer noch immer nicht in Betrieb nehmen, lehnt es mit «Quittieren ist noch nicht möglich. ...» ab und bleibt im Abbruch; dann zurück zu Schritt 1.
+
+Heute behandelt die Software **jede** Störung der Pumpen oder des Rührers so, auch eine, bei der das Bauteil in Wahrheit steht (zum Beispiel ein I2C-Fehler beim Einschalten). Das warnt manchmal zu viel, nie zu wenig (`docs/abweichungen.md`, A46).
 
 Keine Störungen, aber Hinweise des Geräts:
 

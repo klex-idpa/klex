@@ -100,6 +100,10 @@ class CalibrationMixin(ModesMixin):
     # Camera -------------------------------------------------------------------
 
     def start_camera_calibration(self) -> None:
+        """Open the camera calibration from one frame of a grid card (F11)."""
+        if self.card.is_list:
+            # A list has no layout, so there is no patch to find in a frame.
+            raise CommandError(texts.LIST_HAS_NO_GRID)
         with self._command(Command.START_CAMERA_CALIBRATION):
             self._clear_run()
             self._session = CameraCalibrationSession()
