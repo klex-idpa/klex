@@ -62,20 +62,21 @@ sudo apt update && sudo apt install -y git
 git clone https://github.com/klex-idpa/klex.git
 cd klex
 ./deploy/install.sh
-sudo reboot
 ```
 
 Das Repository ist privat: Für `git clone` braucht der Pi einen Zugang (Deploy-Key oder persönliches Token).
 
-`install.sh` installiert die Systempakete (picamera2, smbus2, gpiozero, lgpio, spidev), schaltet I2C und SPI ein, legt die Python-Umgebung an, richtet den Dienst `klex` und die tägliche Datensicherung ein. Das Skript kann beliebig oft wiederholt werden.
+`install.sh` installiert die Systempakete (picamera2, smbus2, gpiozero, lgpio, spidev), schaltet I2C und SPI ein, legt die Python-Umgebung an, richtet den Dienst `klex` und die tägliche Datensicherung ein. Das Skript kann beliebig oft wiederholt werden. Am Schluss sagt es, ob ein Neustart nötig ist. Auf dem echten Gerät (Raspberry Pi OS mit Debian 13) war er es nicht: I2C und SPI waren sofort da, und der Benutzer war schon in allen Gruppen.
 
-Nach dem Neustart prüfen:
+Danach prüfen:
 
 ```bash
-i2cdetect -y 1                 # erwartet: 39 (Farbsensor), 40 und 70 (PCA9685)
+/usr/sbin/i2cdetect -y 1       # erwartet: 39 (Farbsensor), 40 und 70 (PCA9685)
 .venv/bin/python -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info())"   # erwartet: imx708
-systemctl status klex          # Dienst läuft
+systemctl is-enabled klex      # enabled: startet ab dem nächsten Einschalten
 ```
+
+`i2cdetect` liegt in `/usr/sbin`, das bei einem normalen Benutzer nicht im Suchpfad steht. Mit dem vollen Pfad läuft es ohne `sudo`, weil der Benutzer in der Gruppe `i2c` ist.
 
 ## 4. Inbetriebnahme: jede Komponente einzeln
 
@@ -214,10 +215,10 @@ Dashboard und Statusdisplay zeigen eine Störung auf Deutsch («Störung Farbsen
 
 | Anzeige (Dashboard) | Technische Meldung | Ursache und Abhilfe |
 |---|---|---|
-| Störung Pumpen: keine Antwort | `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `i2cdetect -y 1` |
+| Störung Pumpen: keine Antwort | `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `/usr/sbin/i2cdetect -y 1` |
 | Störung Farbsensor: keine Antwort | `sensor: missing` | AS7341 antwortet nicht: Kabel, Adresse 0x39 |
 | Störung Farbsensor: fehlerhafte Antwort | `sensor: io (AS7341 saturated ...)` | zu hell: `sensor.gain` oder `sensor.led_current_ma` senken |
-| Störung Kamera: keine Antwort | `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` (falls installiert) zeigt, ob das System die Kamera sieht |
+| Störung Kamera: keine Antwort | `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` zeigt, ob das System die Kamera sieht |
 | Störung Kamera: fehlerhafte Antwort | `camera: io (camera does not hold the fixed settings ...)` | die Kamera übernimmt einen festen Wert nicht: `tools/kameratest.py` zeigt, welchen |
 | Störung Not-Aus-Eingang, oder dauernd «Not-Aus betätigt» | `estop: ...` | Meldekontakt offen: Taster entriegeln, Kabel und Öffner prüfen |
 | Störung: Verbindung zum Dashboard verloren | | Laptop hat das WLAN `kleX` verlassen oder der Browser wurde während eines Ablaufs geschlossen: neu verbinden, quittieren |
