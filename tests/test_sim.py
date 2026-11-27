@@ -64,7 +64,11 @@ def test_dose_stir_measure_and_colour_moves_as_expected(hw, settings, sensor_set
     assert more_black.L < more_yellow.L - 4  # darker
 
     more_water = add(4, 25.0)
-    assert more_water.L > more_black.L + 3  # diluted, lighter
+    if hw.world.config.optics == "shares":
+        assert more_water.L > more_black.L + 3  # diluted, lighter
+    else:
+        # Seen through the whole depth, water changes nothing (KLEX_SIM_OPTICS=path).
+        assert more_water.delta_e(more_black) < 0.5
 
 
 def test_pump_calibration_finds_the_true_flow(hw, settings):
