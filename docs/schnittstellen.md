@@ -1071,12 +1071,12 @@ Gruppe `api` (keine Werte aus dem Pflichtenheft):
 
 | Adresse | Inhalt |
 |---|---|
-| `GET /api/info` | was sich im Betrieb nicht ändert: Kanäle, Grenzwerte, Referenzkarte, Texte der Endgründe und Aufforderungen, `simulated`, `heartbeat_interval_s`, Liste der Befehle |
+| `GET /api/info` | was sich im Betrieb nicht ändert: Kanäle, Grenzwerte, Referenzkarte (mit `illuminant` und `observer`, für die die Referenz ihre Werte angibt; `null`, solange die Referenz das nicht nennt), Texte der Endgründe und Aufforderungen, `simulated`, `heartbeat_interval_s`, Liste der Befehle |
 | `GET /api/runs?limit=50&offset=0&series=` | Vorgänge, neueste zuerst, jeder mit `rounds` und `end_reason_text` (F45) |
 | `GET /api/runs/<id>` | ein Vorgang mit `rounds` und seinen `events`; 404, wenn es ihn nicht gibt |
 | `GET /api/events?limit=100&kind=` | Ereignisprotokoll, neueste zuerst |
 | `GET /api/data-points?limit=100&series=` | `total`, `series` (Anzahl Becher) und die neuesten Datenpunkte (F51) |
-| `GET /api/calibrations` | je Art (`pump`, `camera`, `sensor`): `active_since`, `active` (Güte: Fördermenge und Nachlauf je Kanal, oder Anzahl Felder und `residual_delta_e`), `unreadable`, `history`; bei den Pumpen zusätzlich `channel_dates` (Datum je Kanal) |
+| `GET /api/calibrations` | je Art (`pump`, `camera`, `sensor`): `active_since`, `active` (Güte: Fördermenge und Nachlauf je Kanal, oder Anzahl Felder und `residual_delta_e`; bei der Kamera `way` = `patches` oder `card`, wenn die Notiz des gespeicherten Eintrags den Weg nennt, sonst fehlt das Feld), `unreadable`, `history`; bei den Pumpen zusätzlich `channel_dates` (Datum je Kanal) |
 | `GET /api/model` | Modell in Betrieb, Vergleich der beiden Varianten aus `data/exports/modellvergleich.json` (`report`, sonst `null`), Anzahl Datenpunkte (F24, T06) |
 
 Farben kommen überall als `{"L", "a", "b", "hex"}`, Zeitpunkte als ISO-Text. `limit` wird auf `api.max_page_size` begrenzt.
@@ -1112,9 +1112,22 @@ Vier Ansichten (`#/mischen`, `#/betriebsarten`, `#/kalibrierung`, `#/protokoll`)
 
 ### Simulator-Bedienfeld
 
-Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
+Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/mishap`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
 
-Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken und entriegeln, Gegenstand oder Referenzkarte in die Fotobox legen, ein Farbfeld unter den Sensor halten, einen leeren Becher einsetzen, eine Komponente ausfallen lassen. Es wirkt nur auf die virtuelle Welt (`hw.world`), nie auf die Hardware-Schnittstellen. Der «Helfer» (Standard: ein) erledigt die Handgriffe, die ein Befehl voraussetzt, unmittelbar bevor der Befehl an die Steuerung geht (frischer Becher vor `start_mix`, Karte vor `capture_camera_calibration`, das verlangte Farbfeld vor `measure_sensor_step`). In der Pumpenkalibrierung zeigt das Dashboard, was wirklich im Messbecher ist, damit man den Wert eintragen kann.
+Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken und entriegeln, Gegenstand oder Referenzkarte in die Fotobox legen, ein Farbfeld unter den Sensor halten, einen leeren Becher einsetzen, eine Komponente ausfallen lassen. Es wirkt nur auf die virtuelle Welt (`hw.world`), nie auf die Hardware-Schnittstellen. Der «Helfer» (Standard: ein) erledigt die Handgriffe, die ein Befehl voraussetzt, unmittelbar bevor der Befehl an die Steuerung geht (frischer Becher vor `start_mix`, Karte vor `capture_camera_calibration`, leere Fotobox vor `capture_flat_frame`, das verlangte Farbfeld am Messort vor `capture_patch`, das verlangte Farbfeld unter dem Sensor vor `measure_sensor_step`). In der Pumpenkalibrierung zeigt das Dashboard, was wirklich im Messbecher ist, damit man den Wert eintragen kann.
+
+**Kamerakalibrierung aus Einzelfeldern im Simulator.** `/scene` kennt neben `object`, `card` und `empty` die Fotobox mit einem einzelnen Streifen des Farbfächers am Messort: `{"kind": "patch", "patch": <Index>}` (ein einfarbiger Gegenstand, der 30 % des Bilds bedeckt, wie in den Tests der Bildverarbeitung) und `{"kind": "overexposed"}` (ein Streifen, heller als die Kamera aufnehmen kann). `/mishap` plant eine Panne für den nächsten Handgriff des Helfers, einmalig: `{"kind": "flat"}` (beim nächsten Weissbild liegt noch der Gegenstand in der Box), `{"kind": "patch"}` (das nächste Farbfeld ist überbelichtet), `{"kind": null}` hebt sie auf. So lassen sich die Hinweise der Steuerung auch mit eingeschaltetem Helfer zeigen. Mit `--demo` stammt die gespeicherte Kamerakalibrierung aus dem Weg, den `control.camera_calibration_default` nennt (Standard: Einzelfelder mit Weissbild).
+
+### Ansicht Kalibrierung, Kamera
+
+Im Leerlauf stehen beide Wege nebeneinander, der aus `status.camera_calibration_default` zuerst und hervorgehoben: «Mit Farbfächer (Einzelfelder)» (`start_patch_calibration`) und «Mit Referenzkarte» (`start_camera_calibration`). Nennt die Referenz Lichtart oder Beobachter und weichen sie von D65 und 2 Grad ab, steht darunter eine Zeile dazu.
+
+Der Ablauf mit Farbfächer (`status.calibration.kind == "camera_patches"`):
+
+- Oben, beim Scrollen der Liste mitlaufend: der anstehende Schritt mit **einer** grossen Schaltfläche. Zuerst das Weissbild (`capture_flat_frame`, daneben `skip_flat_frame`), danach das nächste Feld mit Farbfeld und Namen (`calibration.next_patch_name`, `capture_patch` ohne Argument). Direkt darunter erscheint `status.message` als Hinweis; keine dieser Meldungen wird als Störung gezeigt.
+- Kopfzeile: «n von m nötigen Feldern brauchbar» (`usable`, `needed`), aufgenommene Felder, Stand des Weissbilds.
+- Liste aller Felder der Referenz: Farbfeld des Sollwerts, Name, Zustand (offen, aufgenommen, überbelichtet), nach dem Abschluss die Restabweichung. Je Feld «Aufnehmen» oder «Wiederholen» (`capture_patch` mit `patch`) und «Entfernen» (`remove_patch`).
+- «Kalibrierung berechnen und speichern» (`finish_patch_calibration`), «Weissbild wiederholen», «Beenden» (`end_session`). Nach dem Abschluss bleiben «Gespeichert und in Betrieb», mittlere und grösste Restabweichung stehen, bis der Benutzer den Ablauf verlässt; ändert er danach ein Feld, steht dort «Geändert seit dem letzten Speichern».
 
 ## 14. Testprotokoll (`klex.protokoll`)
 
