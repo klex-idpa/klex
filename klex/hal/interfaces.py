@@ -181,7 +181,12 @@ class Stirrer(Actuator, Protocol):
         ...
 
     def off(self) -> None:
-        """Normal switch-off after stirring. The stirrer stays armed."""
+        """Normal switch-off after stirring. The stirrer stays armed.
+
+        Raises ``HardwareFault`` if the switch-off itself fails. The stirrer
+        may then still be turning; ``check()`` keeps reporting it and only the
+        hardware cut-off of the emergency stop helps.
+        """
         ...
 
     def is_on(self) -> bool: ...

@@ -105,6 +105,7 @@ class SimWorld:
         self._estop_pressed = False
         self._estop_listeners: list[Callable[[bool], None]] = []
         self._faults: dict[Component, FaultKind] = {}
+        self._jammed: set[Component] = set()
         self._sensor_target: Lab | None = None
         self.led_on = False
         self.scene: Scene = ObjectScene()
@@ -130,6 +131,32 @@ class SimWorld:
     def fault_of(self, component: Component) -> FaultKind | None:
         with self.lock:
             return self._faults.get(component)
+
+    def jam_output(self, component: Component) -> None:
+        """The driver loses control of an actuator: its output stays as it is.
+
+        The worst case of the real drivers (a dead bus or a stuck switch). A
+        pump that runs keeps running beyond its commanded time and a stirrer
+        that turns keeps turning, whatever the software commands. Only the
+        emergency stop, which cuts the power, stops them. ``component`` is
+        ``Component.PUMPS`` or ``Component.STIRRER``.
+        """
+        if component not in (Component.PUMPS, Component.STIRRER):
+            raise ValueError("only the pumps and the stirrer have an output that can jam")
+        with self.lock:
+            self._jammed.add(component)
+            if component is Component.PUMPS and self._pump_signal is not None:
+                # The run timer lives in the driver, which no longer gets through.
+                self._pump_remaining_s = float("inf")
+
+    def free_output(self, component: Component) -> None:
+        """Undo ``jam_output``. The output keeps its state until commanded."""
+        with self.lock:
+            self._jammed.discard(component)
+
+    def output_jammed(self, component: Component) -> bool:
+        with self.lock:
+            return component in self._jammed
 
     def empty_cup(self) -> None:
         """Put a fresh, empty cup under the dosing head."""
@@ -197,14 +224,18 @@ class SimWorld:
 
     # Used by the simulated drivers ------------------------------------------
 
-    def set_pump_signal(self, channel: int | None, seconds: float = float("inf")) -> None:
+    def set_pump_signal(self, channel: int | None, seconds: float = float("inf")) -> bool:
         """Command one pump for ``seconds`` of virtual time, or all pumps off.
 
         The run ends by itself after exactly ``seconds``, like a timer in the
         driver. It does not depend on how punctually the caller comes back to
         switch the signal off, which on a busy host can be late.
+
+        Returns ``False`` and changes nothing if the pump outputs are jammed.
         """
         with self.lock:
+            if Component.PUMPS in self._jammed:
+                return False
             self._end_flow()
             self._pump_signal = channel
             if channel is not None:
@@ -212,15 +243,20 @@ class SimWorld:
                 self._pump_signal_s = 0.0
                 self._run_factor = 1.0 + float(self.rng.normal(0.0, self.config.flow_noise))
                 self._pump_flowing = seconds > 0 and not self._estop_pressed
+            return True
 
     def pump_signal_seconds(self) -> float:
         """How long the current or last pump signal was on, in virtual seconds."""
         with self.lock:
             return self._pump_signal_s
 
-    def set_stirrer_signal(self, on: bool) -> None:
+    def set_stirrer_signal(self, on: bool) -> bool:
+        """Returns ``False`` and changes nothing if the stirrer output is jammed."""
         with self.lock:
+            if Component.STIRRER in self._jammed:
+                return False
             self._stirrer_signal = on
+            return True
 
     def subscribe_estop(self, listener: Callable[[bool], None]) -> Callable[[], None]:
         with self.lock:
