@@ -171,6 +171,23 @@ class RealStatusDisplay:
             self._fault = None
             self.current = status
 
+    def show_image(self, image: np.ndarray) -> None:
+        """Send an RGB picture of the panel size as it is. For the bring-up
+        test pattern (``tools/displaytest.py``), not part of the HAL."""
+        wiring = self._wiring
+        with self._lock:
+            if not self._initialised:
+                raise SafetyViolation("display used before initialise()")
+            if image.shape != (wiring.display_height, wiring.display_width, 3):
+                raise ValueError(
+                    f"picture must be {wiring.display_width} x {wiring.display_height}"
+                )
+            try:
+                self._send_picture(image.astype(np.uint8))
+            except Exception as exc:
+                self._fault = fault_from(self.component, exc, "show")
+                raise HardwareFault(self._fault) from exc
+
     def check(self) -> Fault | None:
         return self._fault
 

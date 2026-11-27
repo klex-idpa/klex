@@ -133,6 +133,17 @@ class RealCamera:
             # A copy: the array of picamera2 may point into a camera buffer.
             return np.ascontiguousarray(frame).copy()
 
+    def metadata(self) -> dict[str, Any]:
+        """What the camera reports for the next frame. For the bring-up test
+        (``tools/kameratest.py``), not part of the HAL."""
+        with self._lock:
+            if not self._initialised:
+                raise SafetyViolation("camera used before initialise()")
+            try:
+                return dict(self._wait(self._camera.capture_metadata(wait=False)))
+            except Exception as exc:
+                raise HardwareFault(fault_from(self.component, exc, "metadata")) from exc
+
     def check(self) -> Fault | None:
         with self._lock:
             if self._initialised:
