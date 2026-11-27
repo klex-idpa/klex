@@ -13,3 +13,7 @@ data/
 *.sqlite3
 *.db
 .DS_Store
+
+# Dashboard: browser check screenshots and local build leftovers
+dashboard/shots/
+dashboard/.vite/
