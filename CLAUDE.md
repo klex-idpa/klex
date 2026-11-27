@@ -1,0 +1,37 @@
+# kleX
+
+Software for kleX, a school project (IDPA, BM2 Technik, BSA Aarau, due 04.01.2027): a tabletop device that captures a colour, mixes it from five liquids with peristaltic pumps, measures the mix with a spectral sensor and corrects it in bounded rounds. Everything runs locally in Python on a Raspberry Pi 5.
+
+- Binding spec: `docs/kleX_Pflichtenheft.pdf`. Working extract with all requirement IDs: `docs/anforderungen.md`. Read the extract before any work.
+- Session briefs: `docs/sessions/`. Interfaces between modules: `docs/schnittstellen.md` (written by session S1).
+
+## How work is organised
+
+The software is built in sessions S0 to S7. A conductor session named `klex` starts each session, reviews its branch and merges it into `main`.
+
+- Work only on your session's branch (`s1-fundament`, `s2-bildverarbeitung`, ...). Never commit to `main`, never merge, never force push.
+- Stay inside your brief. If you need something outside it, or an interface in `klex/hal/` or `docs/schnittstellen.md` has to change, message the conductor (SendMessage to `klex`) and wait. Do not edit another session's module.
+- Never ask the owner questions in your own session; nobody is watching it. Decide what the Pflichtenheft or this file already decides, and send everything else to the conductor.
+- When done: push the branch, then message `klex` with what was built, how you verified it, and anything left open.
+
+## Rules for the code
+
+- Python 3.12, managed with `uv`. Lint and format with `ruff`. Tests with `pytest`. `uv run pytest` and `uv run ruff check` must pass before every push.
+- One package `klex` with five modules, as in chapter 4.2 of the Pflichtenheft: `hal` (hardware abstraction), `vision` (image processing), `color` (colour maths, mixing model, optimizer), `control` (state machine and flows), `api` (web server, database access, dashboard).
+- Every hardware component has a real driver and a simulated one behind the same interface. `KLEX_HW=sim` (default off the Pi) or `KLEX_HW=real` picks them. Everything above `hal` must run and be tested in simulation, with no hardware imports at module load.
+- Every value the Pflichtenheft marks "vorläufig" lives in `klex/config.py`. No such number is written anywhere else.
+- Safety comes before features (F06, F30, F60 to F63): no actuator signal before initialisation, one pump at a time, every fault ends in a safe stop, nothing restarts on its own.
+- Only "Muss" and "Soll" requirements are built. "Kann" items (load cell, rod stirrer) are not.
+- Libraries allowed by the Pflichtenheft: picamera2, OpenCV, NumPy, SciPy, scikit-learn, colour-science, FastAPI, SQLite. Ask the conductor before adding another runtime dependency.
+
+## Language and style
+
+- Code identifiers, comments and commit messages in English. Dashboard text, README and guides in German (Swiss spelling: "ss", never "ß").
+- State names are the German ones from F03, used as enum values and shown to the user: Leerlauf, Erfassen, Auswahl, Rezept, Dosieren, Rühren, Messen, Bewerten, Korrigieren, Fertig, Abbruch.
+- Never use em dashes anywhere (code, comments, UI text, docs, commits). Reword instead.
+- UI: no rounded pill badges, quiet motion only (plain fades, 300 to 500 ms).
+- Comments say why, not what. No comments that narrate the change.
+
+## Commits
+
+- Small commits. The subject names the requirement IDs it covers, for example `F30 F31: timed dosing with calibrated flow rate`. The commit history is the project's proof of work (Pflichtenheft chapter 4.2).
