@@ -340,7 +340,7 @@ Platzhalter: eine Matrix von den acht Spektralkanälen nach XYZ per Ausgleichsre
 
 ## 8. Bildverarbeitung (`klex.vision`)
 
-Schnittstelle: S1. Umsetzung: S2.
+Schnittstelle: S1. Umsetzung: S2 (Stand: Session S2).
 
 ```python
 vision = create_vision(settings)
@@ -350,15 +350,110 @@ colours = vision.dominant_colours(frame, calibration)  # F12
 
 | Element | Bedeutung |
 |---|---|
-| `calibrate(frame, card) -> CameraCalibration` | Korrekturmatrix aus einem Bild der Referenzkarte. Wirft `ValueError`, wenn die Karte nicht auswertbar ist. |
-| `to_lab(pixels, calibration) -> ndarray` | Kamera-RGB (`uint8`, Form (..., 3)) nach CIELAB, gleiche Form |
-| `dominant_colours(frame, calibration) -> list[DominantColour]` | drei bis fünf dominante Farben des Gegenstands, grösster Anteil zuerst. Weniger, wenn das Bild nicht so viele verschiedene Farben enthält. |
+| `calibrate(frame, card) -> CameraCalibration` | Korrektur aus einem Bild der Referenzkarte. Wirft `ValueError`, wenn die Karte nicht auswertbar ist (Gründe siehe unten). |
+| `to_lab(pixels, calibration) -> ndarray` | Kamera-RGB (`uint8`, Form (..., 3)) nach CIELAB, gleiche Form. Ohne Ausgleich des Randabfalls, weil die Bildpunkte keinen Ort haben. |
+| `dominant_colours(frame, calibration) -> list[DominantColour]` | drei bis fünf dominante Farben des Gegenstands, ohne den Boden der Fotobox. Weniger, wenn der Gegenstand nicht so viele verschiedene Farben hat. **Leere Liste, wenn kein Gegenstand in der Box liegt.** |
 
-`DominantColour`: `lab`, `share` (Anteil an den ausgewerteten Bildpunkten, 0 bis 1).
+`DominantColour`: `lab`, `share` (Anteil an den Bildpunkten **des Gegenstands**, 0 bis 1; die Summe ist 1 abzüglich verworfener Kleinstflächen).
 
-`CameraCalibration` ist reine Daten: `method`, `matrix` (Bedeutung legt `method` fest), `card` (Name der Karte), `n_patches`, `residual_delta_e`, `to_dict()` / `from_dict()`.
+`CameraCalibration` ist reine Daten: `method`, `matrix`, `card` (Name der Karte), `n_patches` (ausgewertete Felder), `residual_delta_e` (mittleres Delta E 2000 auf diesen Feldern), `to_dict()` / `from_dict()`. Sie wird mit `CalibrationKind.CAMERA` und Datum gespeichert (F53). Eine Kalibrierung des früheren Platzhalters (`method = "placeholder-linear-xyz"`) wird mit `ValueError` abgelehnt: neu kalibrieren.
 
-Platzhalter: erwartet die Karte bildfüllend (so rendert sie der Simulator), rechnet eine 3×3-Matrix nach XYZ und gruppiert die Bildpunkte mit k-means. Er trennt den Gegenstand **nicht** vom Boden der Fotobox: Der Boden erscheint als eigene, meist grösste Farbe. Das zu lösen ist Aufgabe von S2.
+Das Objekt aus `create_vision` (`klex.vision.pipeline.KlexVision`) bietet über die eingefrorene Schnittstelle hinaus:
+
+| Element | Bedeutung |
+|---|---|
+| `calibration_report(frame, card) -> CalibrationReport` | dieselbe Kalibrierung mit Restabweichung pro Farbfeld, für die Anzeige im Dashboard und das Testprotokoll (F11) |
+| `compare_forms(frame, card) -> list[FormResult]` | alle Korrekturformen auf demselben Bild, beste zuerst (Grundlage des Entscheids unten) |
+| `frame_to_lab(frame, calibration) -> ndarray` | ganzes Bild nach CIELAB, mit Ausgleich des Randabfalls |
+| `patch_colours(frame, card, calibration) -> ndarray` | CIELAB jedes Kartenfelds in einem Bild, Form (Felder, 3) |
+
+`CalibrationReport`: `calibration`, `patches` (je Feld `index`, `name`, `nominal`, `measured`, `delta_e`, `holdout_delta_e`; bei einem überbelichteten Feld sind die letzten drei `None`), `gamma`, `falloff`, dazu `mean_delta_e`, `max_delta_e`, `holdout_mean_delta_e`, `holdout_median_delta_e`, `holdout_max_delta_e`.
+
+### Feste Aufnahmeeinstellungen (F10), verbindlich für S6
+
+Alle Werte stehen in `settings.camera`. `klex.vision.capture` macht daraus genau das, was der Treiber setzen muss, ohne eine Kamerabibliothek zu importieren:
+
+```python
+from klex.vision.capture import capture_controls, stream_configuration, check_metadata
+
+picam2.configure(picam2.create_still_configuration(main=stream_configuration(settings.camera)))
+picam2.set_controls(capture_controls(settings.camera))
+```
+
+| Control (picamera2) | Wert | Zweck |
+|---|---|---|
+| `AeEnable` | `False` | keine Belichtungsautomatik |
+| `ExposureTime` | `camera.exposure_us` (20000) | feste Belichtungszeit in Mikrosekunden |
+| `AnalogueGain` | `camera.analogue_gain` (1.0) | feste Verstärkung |
+| `FrameDurationLimits` | zweimal `camera.frame_duration_us` (33333) | feste Bilddauer, sonst darf der Treiber die Belichtung kürzen |
+| `AwbEnable` | `False` | kein automatischer Weissabgleich |
+| `ColourGains` | `camera.colour_gains` (1.8, 1.6) | feste Verstärkung Rot und Blau |
+| `AfMode` | `0` (manuell) | kein Autofokus |
+| `LensPosition` | `camera.lens_position` (8.0 Dioptrien, 12,5 cm) | fester Fokus |
+| `Brightness`, `Contrast`, `Saturation`, `Sharpness` | 0.0, 1.0, 1.0, 1.0 | Bildabstimmung neutral festgelegt |
+| `NoiseReductionMode` | `camera.noise_reduction` (0, aus) | keine vom Bildinhalt abhängige Glättung |
+
+Was S6 zusätzlich einhalten muss:
+
+1. **Reihenfolge RGB.** Das Format ist `"BGR888"` (`PIXEL_FORMAT`): picamera2 liefert damit ein Feld in der Reihenfolge R, G, B. `"RGB888"` würde Rot und Blau vertauschen.
+2. **Einschwingen.** Nach dem Start die ersten `camera.settle_frames` (8) Bilder verwerfen; die Controls gelten erst nach einigen Bildern.
+3. **Kontrolle.** `check_metadata(metadata, settings.camera)` vergleicht die Metadaten eines Bilds (`ExposureTime`, `AnalogueGain`, `ColourGains`, `LensPosition`) mit der Konfiguration (Toleranz `camera.control_tolerance`, 5 %) und gibt die Abweichungen als Liste zurück. Eine nicht leere Liste bei `initialise()` ist eine Störung der Kamera (`FaultKind.IO`).
+4. **Adaptive Tonwertkurve.** Die Abstimmungsdatei der Kamera enthält eine vom Bildinhalt abhängige Kontrastanpassung (`rpi.contrast`, `ce_enable`). Sie ist kein Control und muss in der Abstimmungsdatei abgeschaltet werden. Auf dem Pi zu prüfen, ebenso ob alle Controls der Tabelle auf dem Pi 5 angenommen werden.
+5. Die Werte selbst (Belichtung, Farbverstärkung, Fokus) sind Platzhalter, bis die Fotobox steht: so einstellen, dass das weisse Feld der Karte in keinem Kanal über etwa 240 liegt. Nach jeder Änderung neu kalibrieren (Q02).
+
+### Kalibrierung (F11)
+
+Ablauf: Karte in die Fotobox, ein Bild, `calibrate`.
+
+1. **Felder finden.** Die Karte liegt an einem festen Ort. `vision.card_region` gibt ihn als Anteil des Bilds an (links, oben, rechts, unten; Standard ganzes Bild, wie im Simulator). Das Raster kommt aus `card.rows` und `card.columns`. Es gibt keine Kartenerkennung.
+2. **Mittelwert pro Feld.** Vom inneren Teil jedes Felds (`vision.patch_inset`, je 25 % Rand weg) ein gestutzter Mittelwert: die dunkelsten und hellsten 10 % der Bildpunkte (`vision.patch_trim`) zählen nicht, damit Staub und Glanzlichter ihn nicht verschieben.
+3. **Ausgleichsrechnung.** Gesucht ist die Korrektur Kamerawert nach CIELAB:
+   - Kennlinie: `linear = (wert / 255) ** gamma`
+   - Randabfall: `linear / (1 - fx * u² - fy * v²)`, u und v laufen über das Bild von −1 bis 1
+   - Matrix 3×3 von linearem RGB nach XYZ, danach Umrechnung nach CIELAB (D65)
+
+   Die neun Matrixwerte, `gamma` und die zwei Faktoren des Randabfalls werden gemeinsam nach der Methode der kleinsten Quadrate bestimmt (`scipy.optimize.least_squares`), mit dem Fehler in CIELAB. Startwert ist die lineare Lösung nach XYZ bei `vision.initial_gamma`.
+
+**Ablage in `CameraCalibration`.** `method = "klex-rgb-xyz-linear"`. `matrix` hat vier Zeilen: Zeilen 1 bis 3 sind die Matrix nach XYZ, Zeile 4 ist `(gamma, fx, fy)`.
+
+**`ValueError`** («Karte nicht auswertbar») bei: falschem Bildformat; einem Feld mit weniger als `vision.patch_min_pixels` Bildpunkten; einem Feld, das nicht einfarbig ist (Streuung über `vision.patch_max_std`, die Karte liegt nicht am eingestellten Ort); zu wenigen brauchbaren Feldern (überbelichtete Felder ab `vision.saturation_level` werden ausgelassen, nötig sind mindestens 8); einer mittleren Restabweichung über `vision.max_calibration_delta_e` (5.0: falsche Karte, verdrehte Karte, leere Box).
+
+**Entscheid über die Form der Korrektur.** Verglichen wurden vier Formen, je mit und ohne Randabfall, nach der Restabweichung auf Feldern, die nicht in die Ausgleichsrechnung eingingen (24 Felder in 6 Gruppen, jede Gruppe einmal ausgelassen). Mittel über zehn simulierte Aufnahmen, Delta E 2000:
+
+| Form | Randabfall | Anpassung, Mittel | ausgelassen, Mittel | ausgelassen, Median | ausgelassen, Maximum |
+|---|---|---|---|---|---|
+| Matrix 3×3 mit Konstante (`affine`) | ja | 0.50 | 0.58 | 0.42 | 3.37 |
+| **Matrix 3×3 (`linear`)** | **ja** | **0.52** | **0.59** | **0.47** | **3.37** |
+| Wurzelpolynom, 6 Terme (`root`) | ja | 0.40 | 0.61 | 0.40 | 3.41 |
+| Polynom 2. Grades, 9 Terme (`poly2`) | ja | 0.48 | 0.81 | 0.53 | 3.41 |
+| Wurzelpolynom | nein | 0.57 | 0.84 | 0.80 | 2.98 |
+| Matrix 3×3 | nein | 0.74 | 0.84 | 0.60 | 3.74 |
+| Matrix 3×3 mit Konstante | nein | 0.74 | 0.85 | 0.63 | 3.78 |
+| Polynom 2. Grades | nein | 0.61 | 0.99 | 0.79 | 3.45 |
+
+Gewählt ist die **Matrix 3×3 mit Randabfall**. Der Randabfall senkt die Abweichung auf ausgelassenen Feldern um rund ein Drittel. Die Formen mit mehr Termen passen die verwendeten Felder besser an, die ausgelassenen aber nicht besser oder schlechter: Sie lernen das Rauschen. Die Konstante bringt 0.01 und ist damit nicht belegt. Das Maximum stammt in allen Zeilen vom Feld «cyan»: Es liegt ausserhalb von sRGB, die simulierte Kamera kann es nicht darstellen. Der Entscheid gilt für den Simulator, dessen Kamera genau eine Matrix und eine Kennlinie hat. **Am Gerät wiederholen:** `vision.compare_forms(bild, karte)` auf einem echten Bild der Karte; Form und Randabfall sind Einstellungen (`vision.correction`, `vision.correct_falloff`), ohne Codeänderung umstellbar.
+
+### Dominante Farben (F12)
+
+1. Bild auf etwa `vision.analysis_max_pixels` (60000) Bildpunkte verkleinern, Medianfilter (`vision.smoothing_px`) gegen Rauschen, mit Kalibrierung und Randabfall nach CIELAB.
+2. **Hintergrund.** Der Gegenstand liegt in der Mitte und ist kleiner als das Bild. Der Bildrand (`vision.border_share`, 4 % der kürzeren Seite) zeigt nur den Boden; sein Median ist die Hintergrundfarbe. Jeder Bildpunkt näher als `vision.background_delta_e` (8.0) an dieser Farbe ist Hintergrund, egal wo er liegt. Einzelne Störpunkte und der Rand des Gegenstands (Mischpunkte) fallen weg. Bleibt weniger als `vision.min_object_share` (0,5 % des Bilds), ist die Box leer: leere Liste.
+3. **Gruppieren.** k-means in CIELAB mit `max_colours + vision.extra_clusters` Gruppen (fester Startwert, gleiches Bild ergibt gleiches Ergebnis). Gruppen, die näher als `vision.merge_delta_e` (5.0, gleich dem Grenzwert der Mischung) beieinander liegen, werden zusammengelegt, immer das nächste Paar zuerst. Gruppen unter `vision.min_share` (3 %) fallen weg, höchstens `vision.max_colours` bleiben.
+4. **Reihenfolge.** Grösster Anteil zuerst. Farben, deren Anteile sich um weniger als `vision.share_tie` (0.02) unterscheiden, werden nach Helligkeit geordnet (hellere zuerst), damit das Rauschen sie zwischen zwei Aufnahmen nicht vertauscht.
+
+Grenzen: Ein Teil des Gegenstands in der Farbe des Bodens wird nicht erkannt. `vision.min_colours` wird nicht erzwungen: Ein einfarbiger Gegenstand ergibt eine Farbe. Schatten des Gegenstands auf dem Boden kennt der Simulator nicht; ob sie am Gerät als eigene graue Farbe erscheinen, ist dort zu prüfen.
+
+### Wiederholbarkeit (F14, T04)
+
+```python
+from klex.vision.repeatability import measure_repeatability
+
+report = measure_repeatability(hw.camera.capture, vision, calibration, card, settings)
+report.passed  # grösste Streuung unter camera.repeat_delta_e (3.0)
+```
+
+Die Karte liegt in der Fotobox. `camera.repeat_patches` (6) gleichmässig über die Karte verteilte Felder werden `camera.repeat_captures` (5) mal aufgenommen. Pro Feld: Sollwert, Mittelwert, **Streuung** (grösstes Delta E 2000 zwischen zwei Aufnahmen desselben Felds) und **Abweichung** (Delta E zwischen Mittelwert und Sollwert). `report.rows()` liefert die Tabelle, `to_markdown()` den Text für das Testprotokoll, `write_csv(pfad)` die Datei.
+
+Als Skript: `uv run python -m klex.vision.repeatability [--kalibrierung datei.json] [--felder 1 6 ...] [--aufnahmen 5] [--csv t04.csv]`. Ohne `--kalibrierung` wird zuerst neu kalibriert. Rückgabewert 0 bei erfülltem T04, 1 sonst, 2 bei einer Störung. Im Simulator: Streuung rund Delta E 0.5, Abweichung rund 0.5.
 
 ## 9. Zustände und Endgründe (`klex.control`)
 
