@@ -35,7 +35,7 @@ def test_flat_colours_come_back_without_the_background(hw, settings, vision, cal
     found = vision.dominant_colours(frame, calibration)
 
     assert len(found) == 3
-    assert settings.vision.min_colours <= len(found) <= settings.vision.max_colours
+    assert len(found) <= settings.vision.max_colours
     # Largest first, and the shares are those of the object alone.
     for colour, expected, share in zip(
         found, (RED, BLUE, YELLOW), (1 / 2, 1 / 3, 1 / 6), strict=True

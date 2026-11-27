@@ -69,9 +69,9 @@ class Vision(Protocol):
     ) -> list[DominantColour]:
         """The dominant colours of the object in the frame (F12).
 
-        Three to five colours (``Settings.vision``), largest share first. Fewer
-        are returned if the object does not hold that many distinct colours,
-        none if the box is empty. Shares are relative to the object.
+        As many colours as the object has, at most ``vision.max_colours``
+        (five), largest share first. An object with one colour gives one,
+        the empty box none. Shares are relative to the object.
         """
         ...
 

@@ -149,8 +149,9 @@ class CameraSettings:
 
 @dataclass(frozen=True)
 class VisionSettings:
-    min_colours: int = 3  # F12
-    max_colours: int = 5  # F12
+    # F12 asks for three to five colours. Five is the upper limit; there is no
+    # lower one, because an object with one colour has one colour.
+    max_colours: int = 5
     # Not from the Pflichtenheft: clusters smaller than this share are noise.
     min_share: float = 0.03
 
