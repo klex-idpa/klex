@@ -246,6 +246,48 @@ class ControlSettings:
 
 
 @dataclass(frozen=True)
+class ProtocolSettings:
+    """Counts and inputs of the test protocol runner (``klex.protokoll``, chapter 8).
+
+    The counts are the ones the test plan names. The limits a test is judged
+    by are not here: they stay with the function they belong to (for example
+    ``dosing.tolerance`` for T03).
+    """
+
+    pump_check_run_s: float = 3.0  # T02: run time of each single pump
+    pump_stop_run_s: float = 20.0  # T02: run that is stopped by command
+    pump_stop_after_s: float = 2.0  # T02: when the stop command is given
+    dose_repeats: int = 5  # T03: doses per channel
+    sensor_repeats: int = 10  # T05: measurements of the same mix
+    reference_colours: int = 5  # T07: reference colours to mix
+    # T08: a colour no mix of the five liquids comes close to (L, a, b).
+    unreachable_target: tuple[float, float, float] = (60.0, 100.0, -100.0)
+    # T08: a Delta E limit no mix meets, so that the loop has to end at one
+    # of the limits of F44.
+    limit_test_delta_e: float = 0.02
+    full_runs: int = 3  # T14: complete runs
+    capture_additions: int = 5  # T15: cumulative additions in one cup
+    repeat_count: int = 3  # T17: repeats per recipe
+    # T17, T09: recipes in ml per channel. The first one is also the mix of
+    # T05. Our own choice until the team has picked recipes on the device.
+    repeat_recipes: tuple[tuple[float, ...], ...] = (
+        (5.0, 0.0, 5.0, 0.0, 40.0),
+        (0.0, 6.0, 2.0, 0.0, 42.0),
+        (3.0, 3.0, 3.0, 1.0, 40.0),
+    )
+
+    def __post_init__(self) -> None:
+        if not self.repeat_recipes:
+            raise ConfigError("protokoll.repeat_recipes must list at least one recipe")
+        for recipe in self.repeat_recipes:
+            if len(recipe) != N_CHANNELS or min(recipe) < 0 or sum(recipe) <= 0:
+                raise ConfigError(
+                    f"protokoll.repeat_recipes: every recipe needs {N_CHANNELS} amounts, "
+                    "none negative, not all zero"
+                )
+
+
+@dataclass(frozen=True)
 class WiringSettings:
     """Bus addresses, pins and signal values of the real device (chapter 4.3).
 
@@ -367,6 +409,7 @@ class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
     selftest: SelftestSettings = field(default_factory=SelftestSettings)
     control: ControlSettings = field(default_factory=ControlSettings)
+    protokoll: ProtocolSettings = field(default_factory=ProtocolSettings)
     wiring: WiringSettings = field(default_factory=WiringSettings)
     paths: PathSettings = field(default_factory=PathSettings)
 
