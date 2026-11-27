@@ -16,7 +16,7 @@ The software is built in sessions S0 to S7. A conductor session named `klex` sta
 
 ## Rules for the code
 
-- Python 3.12, managed with `uv`. Lint and format with `ruff`. Tests with `pytest`. `uv run pytest` and `uv run ruff check` must pass before every push.
+- Python 3.12 or 3.13 (the Raspberry Pi runs 3.13; no `.python-version` file, see `deploy/python-env.sh`), managed with `uv`. No syntax or library feature that only one of the two has. Lint and format with `ruff`. Tests with `pytest`. `uv run pytest` and `uv run ruff check` must pass before every push.
 - One package `klex` with five modules, as in chapter 4.2 of the Pflichtenheft: `hal` (hardware abstraction), `vision` (image processing), `color` (colour maths, mixing model, optimizer), `control` (state machine and flows), `api` (web server, database access, dashboard).
 - Every hardware component has a real driver and a simulated one behind the same interface. `KLEX_HW=sim` (default off the Pi) or `KLEX_HW=real` picks them. Everything above `hal` must run and be tested in simulation, with no hardware imports at module load.
 - Every value the Pflichtenheft marks "vorläufig" lives in `klex/config.py`. No such number is written anywhere else.
