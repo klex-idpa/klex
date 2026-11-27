@@ -417,8 +417,29 @@ def test_status_picture_shows_state_round_delta_e_and_reason():
     assert (measuring != other_round).any()
 
     abort = render.render_status(DisplayStatus("Abbruch", reason="Not-Aus betätigt"))
-    red = (abort[..., 0] > 200) & (abort[..., 1] < 120)
-    assert red[:70].sum() > 500 and red[90:].sum() > 100
+    assert _red(abort)[:70].sum() > 500 and _red(abort)[90:].sum() > 100
+
+
+def _red(image: np.ndarray) -> np.ndarray:
+    return (image[..., 0] > 200) & (image[..., 1] < 120)
+
+
+def test_only_abort_is_drawn_in_the_alert_colour():
+    # "Fertig" carries a reason too (target reached): that is no alarm.
+    done = render.render_status(DisplayStatus("Fertig", delta_e=1.8, reason="Zielfarbe erreicht"))
+    assert not _red(done).any()
+    assert _lit(done)[150:].sum() > 100  # the reason is shown, in the normal colour
+    for state in ("Leerlauf", "Dosieren", "Korrigieren", "Fertig"):
+        assert not _red(render.render_status(DisplayStatus(state, reason="Hinweis"))).any()
+    # A fault ends in Abbruch as well (F63) and is drawn as an alarm.
+    fault = render.render_status(DisplayStatus("Abbruch", reason="Störung: Farbsensor fehlt"))
+    assert _red(fault)[:70].sum() > 500 and _red(fault)[90:].sum() > 100
+
+
+def test_abort_state_name_matches_the_control_layer():
+    from klex.control import State
+
+    assert State.ABORT.value == render.ABORT_STATE
 
 
 def test_long_texts_stay_inside_the_picture():
