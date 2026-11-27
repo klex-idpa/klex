@@ -259,7 +259,10 @@ function Sensor({ entry }: { entry?: CalibrationEntry }) {
             {step === "dark" ? "Dunkelwert messen" : step === "white" ? "Weisswert messen" : "Feld messen"}
           </CommandButton>
         </div>
-        <div className="card" style={{ gridTemplateColumns: `repeat(${info.card.columns}, 1fr)` }}>
+        <div
+          className="card"
+          style={{ gridTemplateColumns: `repeat(${info.card.is_list ? 6 : info.card.columns}, 1fr)` }}
+        >
           {info.card.patches.map((patch) => {
             const done = measured.has(patch.index);
             const next = step === "patch" && session.next_patch === patch.index;
@@ -299,18 +302,12 @@ const WAY_TEXT = { patches: "mit Farbfächer (Einzelfelder)", card: "mit Referen
 /** One quiet line if the reference states its values for another observer. */
 function ReferenceNote() {
   const { info } = useLive();
-  const { illuminant, observer } = info.card;
-  if (illuminant === null && observer === null) return null;
-  const sameLight = illuminant === null || illuminant.toUpperCase().replace(/\s/g, "") === "D65";
-  const sameObserver = observer === null || /^(2|CIE ?1931)/i.test(observer.trim());
-  if (sameLight && sameObserver) return null;
-  const stated = [illuminant && `Lichtart ${illuminant}`, observer && `Beobachter ${observer}`]
-    .filter(Boolean)
-    .join(", ");
+  if (info.card.observer_matches) return null;
   return (
     <p className="facts">
-      Die Referenz «{info.card.name}» gibt ihre Werte für {stated} an · das Gerät rechnet mit D65 und
-      dem 2-Grad-Beobachter
+      Die Referenz «{info.card.name}» gibt ihre Werte für {info.card.stated_for} an · das Gerät rechnet
+      mit dem 2-Grad-Beobachter und verwendet die Werte unverändert, jede Restabweichung enthält
+      diesen Unterschied
     </p>
   );
 }

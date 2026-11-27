@@ -1121,7 +1121,7 @@ Gruppe `api` (keine Werte aus dem Pflichtenheft):
 
 | Adresse | Inhalt |
 |---|---|
-| `GET /api/info` | was sich im Betrieb nicht ändert: Kanäle, Grenzwerte, Referenzkarte (mit `illuminant` und `observer`, für die die Referenz ihre Werte angibt; `null`, solange die Referenz das nicht nennt), Texte der Endgründe und Aufforderungen, `simulated`, `heartbeat_interval_s`, Liste der Befehle |
+| `GET /api/info` | was sich im Betrieb nicht ändert: Kanäle, Grenzwerte, Referenzkarte (mit `illuminant`, `observer`, `observer_matches`, `stated_for` und `is_list` aus Abschnitt 4), Texte der Endgründe und Aufforderungen, `simulated`, `heartbeat_interval_s`, Liste der Befehle |
 | `GET /api/runs?limit=50&offset=0&series=` | Vorgänge, neueste zuerst, jeder mit `rounds` und `end_reason_text` (F45) |
 | `GET /api/runs/<id>` | ein Vorgang mit `rounds` und seinen `events`; 404, wenn es ihn nicht gibt |
 | `GET /api/events?limit=100&kind=` | Ereignisprotokoll, neueste zuerst |
@@ -1162,15 +1162,17 @@ Vier Ansichten (`#/mischen`, `#/betriebsarten`, `#/kalibrierung`, `#/protokoll`)
 
 ### Simulator-Bedienfeld
 
-Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/mishap`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
+Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/jam`, `/mishap`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
 
 Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken und entriegeln, Gegenstand oder Referenzkarte in die Fotobox legen, ein Farbfeld unter den Sensor halten, einen leeren Becher einsetzen, eine Komponente ausfallen lassen. Es wirkt nur auf die virtuelle Welt (`hw.world`), nie auf die Hardware-Schnittstellen. Der «Helfer» (Standard: ein) erledigt die Handgriffe, die ein Befehl voraussetzt, unmittelbar bevor der Befehl an die Steuerung geht (frischer Becher vor `start_mix`, Karte vor `capture_camera_calibration`, leere Fotobox vor `capture_flat_frame`, das verlangte Farbfeld am Messort vor `capture_patch`, das verlangte Farbfeld unter dem Sensor vor `measure_sensor_step`). In der Pumpenkalibrierung zeigt das Dashboard, was wirklich im Messbecher ist, damit man den Wert eintragen kann.
 
 **Kamerakalibrierung aus Einzelfeldern im Simulator.** `/scene` kennt neben `object`, `card` und `empty` die Fotobox mit einem einzelnen Streifen des Farbfächers am Messort: `{"kind": "patch", "patch": <Index>}` (ein einfarbiger Gegenstand, der 30 % des Bilds bedeckt, wie in den Tests der Bildverarbeitung) und `{"kind": "overexposed"}` (ein Streifen, heller als die Kamera aufnehmen kann). `/mishap` plant eine Panne für den nächsten Handgriff des Helfers, einmalig: `{"kind": "flat"}` (beim nächsten Weissbild liegt noch der Gegenstand in der Box), `{"kind": "patch"}` (das nächste Farbfeld ist überbelichtet), `{"kind": null}` hebt sie auf. So lassen sich die Hinweise der Steuerung auch mit eingeschaltetem Helfer zeigen. Mit `--demo` stammt die gespeicherte Kamerakalibrierung aus dem Weg, den `control.camera_calibration_default` nennt (Standard: Einzelfelder mit Weissbild).
 
+`/jam` mit `{"component": "pumps" | "stirrer", "jammed": true | false}` ruft `hw.world.jam_output` und `free_output` auf: ein Ausgang, der sich nicht mehr abschalten lässt (Abschnitt 3). Das Feld zeigt nur die Schaltflächen; was das Gerät daraufhin meldet, bestimmt die Steuerung.
+
 ### Ansicht Kalibrierung, Kamera
 
-Im Leerlauf stehen beide Wege nebeneinander, der aus `status.camera_calibration_default` zuerst und hervorgehoben: «Mit Farbfächer (Einzelfelder)» (`start_patch_calibration`) und «Mit Referenzkarte» (`start_camera_calibration`). Nennt die Referenz Lichtart oder Beobachter und weichen sie von D65 und 2 Grad ab, steht darunter eine Zeile dazu.
+Im Leerlauf stehen beide Wege nebeneinander, der aus `status.camera_calibration_default` zuerst und hervorgehoben: «Mit Farbfächer (Einzelfelder)» (`start_patch_calibration`) und «Mit Referenzkarte» (`start_camera_calibration`). Gibt die Referenz ihre Werte für einen anderen Beobachter an (`observer_matches == False`), steht darunter und im Ablauf eine ruhige Zeile dazu. Eine Referenz ohne Raster (`is_list`) lässt sich im Simulator nicht als Karte einlegen.
 
 Der Ablauf mit Farbfächer (`status.calibration.kind == "camera_patches"`):
 

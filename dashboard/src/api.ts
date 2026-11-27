@@ -160,6 +160,7 @@ export interface SimState {
   under_sensor: number | null;
   under_sensor_name: string | null;
   faults: Record<string, string>;
+  jammed: string[];
 }
 
 export interface Info {
@@ -180,8 +181,11 @@ export interface Info {
   heartbeat_interval_s: number;
   card: {
     name: string;
-    illuminant: string | null;
-    observer: string | null;
+    illuminant: string;
+    observer: string;
+    observer_matches: boolean;
+    stated_for: string;
+    is_list: boolean;
     rows: number;
     columns: number;
     patches: { index: number; name: string; lab: Lab }[];

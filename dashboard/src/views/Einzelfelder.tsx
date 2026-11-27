@@ -58,7 +58,7 @@ function PatchRow({ patch, next, finished }: { patch: PatchState; next: boolean;
 
 /** Guided camera calibration from the single strips of a colour fan (F11, F53). */
 export function Einzelfelder({ session }: { session: CalibrationInfo }) {
-  const { status } = useLive();
+  const { status, info } = useLive();
   const flat = session.flat ?? "pending";
   const usable = session.usable ?? 0;
   const needed = session.needed ?? 0;
@@ -195,6 +195,12 @@ export function Einzelfelder({ session }: { session: CalibrationInfo }) {
           />
         ))}
       </ol>
+      {!info.card.observer_matches && (
+        <p className="facts">
+          Die Referenz gibt ihre Werte für {info.card.stated_for} an · das Gerät rechnet mit dem
+          2-Grad-Beobachter, die Restabweichung enthält diesen Unterschied
+        </p>
+      )}
       <p className="facts">
         Farbfeld: Sollwert der Referenz · «Aufnehmen» und «Wiederholen» gelten für das Feld, das gerade
         in der Fotobox liegt

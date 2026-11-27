@@ -78,7 +78,7 @@ export function SimPanel() {
               }}
             >
               <option value="object">Gegenstand mit vier Farben</option>
-              <option value="card">Referenzkarte</option>
+              {!info.card.is_list && <option value="card">Referenzkarte</option>}
               <option value="empty">leer</option>
               <option value="overexposed">Farbfeld, überbelichtet</option>
               {info.card.patches.map((patch) => (
@@ -158,6 +158,27 @@ export function SimPanel() {
               {faults.map((f) => COMPONENTS.find(([v]) => v === f)?.[1] ?? f).join(", ")}
             </p>
           )}
+
+          <div className="sim-row">
+            <span className="sim-name">Ausgang klemmt</span>
+            <span className="sim-value">
+              Lässt sich nicht mehr abschalten, nur der Not-Aus trennt die Versorgung
+            </span>
+            {(["pumps", "stirrer"] as const).map((component) => {
+              const jammed = sim.jammed.includes(component);
+              const name = component === "pumps" ? "Pumpen" : "Rührer";
+              return (
+                <button
+                  key={component}
+                  type="button"
+                  className="button button-plain"
+                  onClick={() => send("jam", { component, jammed: !jammed })}
+                >
+                  {jammed ? `${name}: Ausgang wieder lösen` : `${name}: Ausgang klemmen lassen`}
+                </button>
+              );
+            })}
+          </div>
 
           <label className="sim-check">
             <input
