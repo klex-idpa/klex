@@ -101,16 +101,18 @@ class SimPumpBank(_SimDevice):
             cancel = threading.Event()
             self._cancel = cancel
             self._running = channel
-            self.world.set_pump_signal(channel)
-        start = clock.now()
+            self.world.set_pump_signal(channel, seconds)
         try:
             completed = clock.sleep(seconds, cancel)
         finally:
             with self.world.lock:
+                ran = self.world.pump_signal_seconds()
                 self.world.set_pump_signal(None)
                 self._running = None
                 self._cancel = None
-        return PumpRun(channel, seconds, min(seconds, clock.now() - start), completed)
+        # The time the signal was on, not the time this thread was away: a
+        # late wake-up must not show up as a longer run.
+        return PumpRun(channel, seconds, seconds if completed else min(seconds, ran), completed)
 
     def _refuse_if_unsafe(self) -> None:
         if not self._armed:

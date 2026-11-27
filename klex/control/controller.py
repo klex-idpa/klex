@@ -73,6 +73,8 @@ class Controller(CalibrationMixin):
             allowed |= {_C.END_SESSION, _C.CONFIRM_CUP_CHANGE}
             if self._prompt is None:
                 allowed.add(_C.ADD_DATA_POINT)
+                if total_ml(self._cup) > 0:
+                    allowed.add(_C.MEASURE_CUP)
         elif isinstance(session, SelftestSession):
             if session.index < len(session.targets):
                 allowed |= {_C.CONFIRM_CUP_CHANGE, _C.ABORT}

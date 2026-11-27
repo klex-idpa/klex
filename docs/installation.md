@@ -1,0 +1,239 @@
+# Installation: von der leeren SD-Karte zum laufenden Gerät
+
+Diese Anleitung führt in sieben Schritten zum betriebsbereiten kleX. Sie gilt für den Raspberry Pi 5 (8 GB) mit dem aktuellen Raspberry Pi OS (64 Bit, Debian 13 «Trixie», Python 3.13).
+
+Zeitbedarf: etwa eine Stunde für die Software, ein halber Tag für Inbetriebnahme und erste Kalibrierung.
+
+> **Stand.** Die Skripte und Treiber sind ohne Pi geschrieben und nur gegen nachgebildete Hardware getestet. Abschnitt 8 listet, was am echten Gerät noch zu bestätigen ist. Bitte dort abhaken.
+
+## 1. SD-Karte schreiben
+
+1. Am Laptop den **Raspberry Pi Imager** öffnen.
+2. Gerät «Raspberry Pi 5», System «Raspberry Pi OS (64-bit)» wählen. Die Variante «Lite» ohne Desktop genügt.
+3. In den Einstellungen des Imagers festlegen:
+   - Hostname `klex`
+   - Benutzername und Passwort
+   - WLAN der Werkstatt mit Land `CH` (für die Installation braucht der Pi einmal Internet)
+   - SSH einschalten
+4. Karte schreiben, in den Pi stecken, einschalten.
+
+## 2. Verkabelung
+
+Alles spannungsfrei stecken. Die Pumpenverkabelung steht in `docs/pumpentest.md` und gilt hier genauso: Pumpen an 5 V vom MeanWell-Netzteil, nie vom Pi; gemeinsame Masse; PCA9685 VCC an 3,3 V; V+ frei.
+
+Die Pins unten sind die Standardwerte der Software (`settings.wiring`). Wird anders verdrahtet, die Werte in `data/klex.toml` anpassen (Abschnitt 6), nicht den Code.
+
+| Bauteil | Anschluss am Bauteil | Pi (GPIO) | Pin am Pi |
+|---|---|---|---|
+| PCA9685 und AS7341 | VCC / VIN | 3,3 V | 1 |
+| | SDA | GPIO 2 | 3 |
+| | SCL | GPIO 3 | 5 |
+| | GND | GND | 6 |
+| Display (ST7789) | VCC | 3,3 V | 17 |
+| | GND | GND | 20 |
+| | DIN / SDA (MOSI) | GPIO 10 | 19 |
+| | CLK / SCL (SCLK) | GPIO 11 | 23 |
+| | CS | GPIO 8 (CE0) | 24 |
+| | DC | GPIO 25 | 22 |
+| | RST | GPIO 24 | 18 |
+| | BL | GPIO 18 | 12 |
+| Not-Aus, Meldekontakt (Öffner) | Kontakt 1 | GPIO 27 | 13 |
+| | Kontakt 2 | GND | 14 |
+| Rührer, Schaltsignal | Gate des MOSFET oder Relaiseingang | GPIO 17 | 11 |
+| Kamera | Flachbandkabel | Anschluss CAM/DISP 0 oder 1 | |
+
+Hinweise:
+
+- **Not-Aus.** Der Meldekontakt muss ein **Öffner** sein: im Normalzustand geschlossen nach GND, gedrückt offen. Nur so liest sich auch ein abgerissenes Kabel als «gedrückt». Der zweite Pol des Tasters trennt die 5 V von Pumpen und Rührplatte (F60).
+- **Rührer.** Der Pi schaltet nur ein Signal mit 3,3 V. Dazwischen gehört ein MOSFET-Modul oder Relais, das die Rührplatte schaltet, mit einem Pull-down-Widerstand am Eingang, damit der Rührer beim Einschalten des Pi aus bleibt. Die Versorgung der Rührplatte läuft über den Not-Aus.
+- **Kamera.** Der Pi 5 hat den schmalen 22-poligen Anschluss. Das Camera Module 3 braucht dafür das Kabel «Raspberry Pi 5 Camera Cable» (22 auf 15 Pole).
+- **Display.** Das genaue Modul ist noch nicht bekannt. Angenommen ist ein ST7789 mit 240 x 240 Bildpunkten.
+
+## 3. Software installieren
+
+Am Pi anmelden (`ssh benutzer@klex.local`), dann:
+
+```bash
+sudo apt update && sudo apt install -y git
+git clone https://github.com/klex-idpa/klex.git
+cd klex
+./deploy/install.sh
+sudo reboot
+```
+
+Das Repository ist privat: Für `git clone` braucht der Pi einen Zugang (Deploy-Key oder persönliches Token).
+
+`install.sh` installiert die Systempakete (picamera2, smbus2, gpiozero, lgpio, spidev), schaltet I2C und SPI ein, legt die Python-Umgebung an, richtet den Dienst `klex` und die tägliche Datensicherung ein. Das Skript kann beliebig oft wiederholt werden.
+
+Nach dem Neustart prüfen:
+
+```bash
+i2cdetect -y 1                 # erwartet: 39 (Farbsensor), 40 und 70 (PCA9685)
+.venv/bin/python -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info())"   # erwartet: imx708
+systemctl status klex          # Dienst läuft
+```
+
+## 4. Inbetriebnahme: jede Komponente einzeln
+
+Vor diesem Abschnitt den Dienst anhalten, damit er die Hardware nicht belegt:
+
+```bash
+sudo systemctl stop klex
+```
+
+Alle Befehle im Ordner `klex` ausführen. Jedes Skript sagt, was zu sehen sein soll, und endet mit ausgeschalteter Hardware.
+
+| Nr. | Befehl | Prüft | In Ordnung, wenn |
+|---|---|---|---|
+| 1 | `python3 tools/pumpentest.py scan` | I2C, PCA9685 | «PCA9685 antwortet an 0x40» |
+| 2 | `python3 tools/pumpentest.py forward 3` | eine Pumpe, Signal | Pumpe läuft 3 s und stoppt (Details: `docs/pumpentest.md`) |
+| 3 | `.venv/bin/python tools/pumpenbanktest.py` | alle fünf Pumpen über den Treiber | jede Pumpe läuft 2 s allein, danach steht alles |
+| 4 | `.venv/bin/python tools/notaustest.py` | Not-Aus-Eingang | jeder Druck erscheint als «GEDRÜCKT», Kabel abziehen ebenfalls |
+| 5 | `.venv/bin/python tools/ruehrertest.py` | Rührer | dreht 5 s, steht danach |
+| 6 | `.venv/bin/python tools/sensortest.py` | Farbsensor | zehn Messungen, Streuung klein, hellster Kanal zwischen 10 und 90 % |
+| 7 | `.venv/bin/python tools/kameratest.py` | Kamera | Bild gespeichert, keine «ABWEICHUNG», Bild scharf und farbrichtig |
+| 8 | `.venv/bin/python tools/displaytest.py` | Display | Balken Rot, Grün, Blau, Weiss von links, danach alle Zustände lesbar |
+
+Danach zwei Prüfungen von Hand:
+
+- **Not-Aus im Lauf (T11).** `pumpenbanktest.py --channel 0 --seconds 20` starten und den Not-Aus drücken: Die Pumpe muss sofort stehen (die Hardware trennt die 5 V).
+- **Nach dem Einschalten läuft nichts (T02, F06).** Pi und Pumpennetzteil aus- und einschalten: Keine Pumpe und kein Rührer darf sich bewegen, weder beim Hochfahren noch danach.
+
+Dienst wieder starten:
+
+```bash
+sudo systemctl start klex
+```
+
+## 5. WLAN des Geräts einrichten
+
+Das Gerät öffnet sein eigenes WLAN für den Laptop (F02). **Erst am Schluss ausführen:** Danach hat der Pi kein Internet mehr über WLAN. Nicht über eine SSH-Verbindung durch dasselbe WLAN starten, sondern mit Bildschirm und Tastatur oder über ein Netzwerkkabel.
+
+```bash
+./deploy/wlan-ap.sh
+```
+
+Das Skript fragt nach dem WLAN-Passwort (mindestens 8 Zeichen). Danach:
+
+- WLAN-Name: `kleX`
+- Adresse des Geräts: `10.42.0.1`
+- Am Laptop mit `kleX` verbinden und im Browser `http://10.42.0.1` mit dem Port des Dashboards öffnen. Den Port zeigt `journalctl -u klex -n 20` beim Start des Diensts.
+
+Zurück ins normale WLAN, zum Beispiel für ein Update: `sudo nmcli connection delete klex-ap`, danach `sudo nmcli --ask dev wifi connect <Name>`.
+
+## 6. Einstellungen anpassen
+
+Alle Werte liegen in `data/klex.toml` (die Datei ist optional; ohne sie gelten die Standardwerte). Beispiel:
+
+```toml
+[wiring]
+pump_stop_trim_us = [0, 20, 0, 0, -20]   # Pumpe 1 und 4 krochen beim Stopp
+stirrer_output = "pca9685"               # Rührer am PCA9685 statt am GPIO
+stirrer_pca_channel = 15
+display_rotation = 180
+
+[sensor]
+gain = 4
+```
+
+Nach einer Änderung: `sudo systemctl restart klex`. Ein Tippfehler im Namen einer Einstellung wird beim Start als Fehler gemeldet.
+
+## 7. Erste Kalibrierung: die Reihenfolge
+
+Die Kalibrierungen bauen aufeinander auf. Alle laufen geführt im Dashboard, Ansicht **Kalibrierung** (F53). Vorher muss das Gerät fertig zusammengebaut sein: Kamera, Beleuchtung und Sensor dürfen danach nicht mehr verschoben werden (Q02), sonst von vorn.
+
+| Schritt | Was | Wozu | Voraussetzung |
+|---|---|---|---|
+| 1 | **Pumpen**, jeder Kanal einzeln, mit der echten Flüssigkeit | Fördermenge in ml/s und Nachlauf (F31) | Schläuche gefüllt, Messzylinder oder Waage |
+| 2 | **Kamera** mit der Referenzfarbkarte in der Fotobox | Korrekturmatrix Kamera nach CIELAB (F11) | feste Kameraeinstellungen stimmen: Weiss der Karte unter 240 |
+| 3 | **Farbsensor**: Dunkelwert, Weisswert, dann die Felder der Referenzkarte an der Messposition | Korrekturmatrix Sensor nach CIELAB (F41) | Sensor und Beleuchtung fest montiert, Sensor nicht in Sättigung |
+| 4 | **Datenerfassung** (Ansicht Betriebsarten) | Datenpunkte für das Mischmodell (F51, F20) | Schritte 1 und 3 |
+| 5 | **Mischmodell** erstellen und prüfen | Rezepte berechnen (F20, T06) | genügend Datenpunkte |
+| 6 | **Selbsttest** | Gesamtprüfung (F52) | Schritte 1 bis 5 |
+
+Vor Schritt 1 lohnt sich ein Blick auf die Werte aus `sensortest.py` und `kameratest.py`: Sind Verstärkung, Belichtung und Fokus noch nicht passend, zuerst in `data/klex.toml` einstellen. Jede spätere Änderung daran macht die Kalibrierungen 2 und 3 ungültig.
+
+Die Herstellerwerte der Referenzkarte gehören als `data/referenzkarte.json` auf den Pi. Ohne diese Datei rechnet die Software mit Nennwerten.
+
+## Datensicherung (Q05)
+
+Der Pi sichert täglich (und zehn Minuten nach jedem Einschalten) Kalibrierungen, Modelle, Protokolle, Einstellungen und die Meldungen des Diensts in ein Archiv unter `~/klex-backup/`. Die letzten 30 Archive bleiben erhalten.
+
+| Aufgabe | Befehl |
+|---|---|
+| Sofort sichern | `./deploy/backup.sh` |
+| Auf einen USB-Stick sichern | `./deploy/backup.sh /media/<Benutzer>/<Stick>/klex` |
+| Zustand der täglichen Sicherung | `systemctl list-timers klex-backup.timer` |
+| Sicherungen auf den Laptop holen (Laptop im WLAN `kleX`) | `scp -r <Benutzer>@10.42.0.1:klex-backup ./` |
+
+Die geholten Archive gehören in den Projektordner und von dort ins GitHub-Repository; der Pi selbst hat im Betrieb kein Internet.
+
+Zurückspielen: Dienst anhalten, das Archiv entpacken, den Inhalt nach `data/` kopieren, Dienst starten.
+
+## Betrieb und Fehlersuche
+
+| Aufgabe | Befehl |
+|---|---|
+| Zustand des Diensts | `systemctl status klex` |
+| Meldungen mitlesen | `journalctl -u klex -f` |
+| Neu starten | `sudo systemctl restart klex` |
+| Software aktualisieren (mit Internet) | `git pull && ./deploy/install.sh && sudo systemctl restart klex` |
+
+| Anzeige | Ursache und Abhilfe |
+|---|---|
+| Störung `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `i2cdetect -y 1` |
+| Störung `sensor: missing` | AS7341 antwortet nicht: Kabel, Adresse 0x39 |
+| Störung `sensor: io ... saturated` | zu hell: `sensor.gain` oder `sensor.led_current_ma` senken |
+| Störung `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` (falls installiert) zeigt, ob das System die Kamera sieht |
+| Störung `camera: io ... does not hold the fixed settings` | die Kamera übernimmt einen festen Wert nicht: `tools/kameratest.py` zeigt, welchen |
+| Störung `estop` oder dauernd «Not-Aus» | Meldekontakt offen: Taster entriegeln, Kabel und Öffner prüfen |
+| Display dunkel, keine Störung | das Display kann sich nicht melden: Kabel, `display_spi_mode`, `tools/displaytest.py` |
+| Pumpe kriecht nach dem Lauf | `wiring.pump_stop_trim_us` für diesen Kanal, oder `pump_stop_hold_s = 0` |
+| Pumpe fördert rückwärts | `wiring.pump_run_pulse_us` für diesen Kanal auf 2500 |
+
+## 8. Am Gerät zu bestätigen
+
+Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit dem genannten Schritt geprüft.
+
+**Pumpen (DFR0523 am PCA9685)**
+
+- [ ] Die Pumpe reagiert auf 50 Pulse pro Sekunde. Das DFRobot-Wiki nennt in der Tabelle «500 Hz», das eigene Beispiel nutzt die Servo-Bibliothek mit 50 Hz. (`pumpentest.py forward 3`)
+- [ ] Die Pumpe erkennt das Signal mit 3,3 V Pegel (PCA9685 an 3,3 V). Das Wiki nennt keinen Pegel.
+- [ ] Ohne Signal (Ausgang aus) steht die Pumpe sofort und sicher.
+- [ ] Bei 1500 µs steht die Pumpe; sonst Trim je Kanal bestimmen. (`pumpentest.py stop`, `--stop-us`)
+- [ ] Förderrichtung jedes Kanals. (`pumpenbanktest.py`)
+
+**Rührer**
+
+- [ ] Wie die Rührplatte geschaltet wird, ist im Pflichtenheft offen. Vorgesehen ist ein Schaltausgang (GPIO 17 oder PCA9685-Ausgang) für MOSFET oder Relais. Bauteil und Polung (`stirrer_active_high`) festlegen.
+- [ ] Der Rührer bleibt beim Einschalten und Hochfahren des Pi aus.
+
+**Not-Aus**
+
+- [ ] Der Meldekontakt ist ein Öffner nach GND an GPIO 27. Kabel abziehen liest sich als «gedrückt». (`notaustest.py`)
+
+**Farbsensor (AS7341)**
+
+- [ ] `sensor.gain = 8` ist als Verstärkungsfaktor 8x umgesetzt (Registerwert 4), nicht als Registerwert 8.
+- [ ] Die LED des Sensormoduls hängt am LED-Treiber des AS7341 (Pin LDR) und leuchtet bei «LED ein».
+- [ ] Mit Verstärkung, Integrationszeit und LED-Strom liegt der hellste Kanal über Weiss zwischen etwa 50 und 90 % des Vollausschlags. (`sensortest.py`)
+
+**Kamera (Camera Module 3)**
+
+- [ ] Alle Controls aus Kapitel 8 der Schnittstellen werden auf dem Pi 5 angenommen, `AfMode` als Zahl 0 genügt. (`kameratest.py`: keine Fehlermeldung, keine «ABWEICHUNG»)
+- [ ] Rot ist rot: Format «BGR888» liefert R, G, B. (`kameratest.py`, etwas Rotes ins Bild halten)
+- [ ] Drei Bilder derselben Szene sind gleich: keine Automatik mehr aktiv, auch nicht die nachgeführte Randabschattung (`rpi.alsc`, `n_iter = 0`).
+- [ ] Die Abstimmungsdatei heisst auf dem Pi `imx708.json` (bei der Weitwinkel-Variante `imx708_wide.json`).
+
+**Display**
+
+- [ ] Das Modul ist ein ST7789 mit 240 x 240. Farben, Lage und Drehung stimmen; sonst `display_invert`, Offsets, `display_rotation`, `display_spi_mode`. (`displaytest.py`)
+- [ ] Pins DC 25, RST 24, BL 18 und Pegel der Hintergrundbeleuchtung.
+
+**System**
+
+- [ ] `./deploy/install.sh` läuft auf dem frischen System durch; `raspi-config nonint do_i2c 0` und `do_spi 0` schalten die Busse ein.
+- [ ] Die Python-Umgebung mit Systempaketen funktioniert: picamera2 aus apt arbeitet mit dem numpy aus der Umgebung zusammen.
+- [ ] `./deploy/wlan-ap.sh`: Das WLAN `kleX` erscheint, der Laptop erhält eine Adresse, das Dashboard ist unter `10.42.0.1` erreichbar, auch nach einem Neustart (T13).
+- [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04).
+- [ ] Die Sicherung läuft: Nach zehn Minuten liegt ein Archiv in `~/klex-backup/`.

@@ -113,7 +113,7 @@ class CalibrationMixin(ModesMixin):
 
     def _job_camera_calibration(self, session: CameraCalibrationSession) -> None:
         self._set_state(State.CAPTURE)
-        frame = self.hw.camera.capture()
+        frame = self._capture_frame()
         message = None
         try:
             result = self.vision.calibrate(frame, self.card)

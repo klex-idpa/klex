@@ -61,6 +61,7 @@ from klex.hal.interfaces import (
     Component,
     DisplayStatus,
     Fault,
+    FaultKind,
     Hardware,
     HardwareError,
     HardwareFault,
@@ -162,6 +163,9 @@ class Core:
         self._session: Session | None = None
         self._estop_pressed = False
         self._hw_faults: tuple[FaultInfo, ...] = ()
+        # The same faults as the hardware reported them. A part listed here was
+        # not initialised and stays unusable until the next acknowledge.
+        self._uninitialised: tuple[Fault, ...] = ()
         self._clear_run()
 
     # Life cycle -------------------------------------------------------------
@@ -182,6 +186,7 @@ class Core:
         self._close_interrupted_runs()
         with self._lock:
             self._hw_faults = tuple(fault_info(f) for f in faults)
+            self._uninitialised = tuple(faults)
             self._heartbeat_at = self.hw.clock.now()
         for fault in faults:
             self._log_event(EventKind.FAULT, texts.fault_text(fault), details={"fault": str(fault)})
@@ -327,6 +332,7 @@ class Core:
             self._cancel.clear()
             self._end_session()
             self._hw_faults = tuple(fault_info(f) for f in faults)
+            self._uninitialised = tuple(faults)
         self._log_event(EventKind.ACKNOWLEDGE, texts.ACKNOWLEDGED)
         for fault in faults:
             self._log_event(EventKind.FAULT, texts.fault_text(fault), details={"fault": str(fault)})
@@ -549,6 +555,7 @@ class Core:
         self._recipe: Recipe | None = None
         self._cup: Volumes = EMPTY
         self._last_measurement: Lab | None = None
+        self._last_channels: tuple[float, ...] | None = None
         self._last_delta_e: float | None = None
         self._history: tuple[RoundInfo, ...] = ()
         self._run_id: int | None = None
@@ -591,6 +598,7 @@ class Core:
             recipe=self._recipe,
             cup_ml=self._cup,
             last_measurement=self._last_measurement,
+            last_channels=self._last_channels,
             last_delta_e=self._last_delta_e,
             history=self._history,
             run_id=self._run_id,
@@ -746,10 +754,25 @@ class Core:
             self._checkpoint()
 
     def _precheck(self, *components: Component) -> None:
-        """Refuse to start a flow whose parts do not answer (F63)."""
-        for fault in self.hw.check():
+        """Refuse to start a flow whose parts do not answer (F63).
+
+        That includes a part that was missing when the hardware was last
+        initialised: even if it answers again by now, its driver was never
+        taken into use, so it surfaces as that part's fault and the user
+        acknowledges to initialise it.
+        """
+        with self._lock:
+            uninitialised = self._uninitialised
+        for fault in (*self.hw.check(), *uninitialised):
             if fault.component in components:
                 raise HardwareFault(fault)
+
+    def _capture_frame(self) -> np.ndarray:
+        self._precheck(Component.CAMERA)
+        try:
+            return self.hw.camera.capture()
+        except SafetyViolation as exc:
+            raise HardwareFault(Fault(Component.CAMERA, FaultKind.MISSING, str(exc))) from None
 
     def _everything_off(self) -> None:
         with suppress(Exception):
@@ -841,13 +864,13 @@ class Core:
             self._trip(_StopRequest(EndReason.FAULT, f"Störung: {texts.PUMP_STOPPED}", info))
         raise _Stop
 
-    def _stir(self) -> None:
+    def _stir(self, stir_s: float | None = None) -> None:
         """Stir, switch off, let the liquid come to rest (F33)."""
         stirring = self.settings.stirring
         self._set_state(State.STIR)
         try:
             self._actuators.stirrer_on()
-            self._sleep(stirring.stir_time_s)
+            self._sleep(stirring.stir_time_s if stir_s is None else stir_s)
         finally:
             self._actuators.stirrer_off()
         self._sleep(stirring.settle_time_s)
@@ -856,16 +879,24 @@ class Core:
         """One measurement value: the mean of several readings (F40)."""
         self._set_state(State.MEASURE)
         self._checkpoint()
-        self.hw.sensor.set_led(led)
+        self._precheck(Component.SENSOR)
         readings = []
         try:
+            self.hw.sensor.set_led(led)
             for _ in range(self.settings.sensor.readings_per_measurement):
                 readings.append(self.hw.sensor.read())
                 self._checkpoint()
+        except SafetyViolation as exc:
+            # A sensor that is not in use is a sensor fault, not a bug of ours.
+            raise HardwareFault(Fault(Component.SENSOR, FaultKind.MISSING, str(exc))) from None
         finally:
             with suppress(HardwareError):
                 self.hw.sensor.set_led(False)
         return average_readings(readings)
+
+    def _channels(self, reading: SensorReading) -> tuple[float, ...]:
+        """The measurement as ten normalised sensor values, as data points store it."""
+        return tuple(float(v) for v in self.calibrator.normalise(reading, self._sensor_cal))
 
     def _dose_stir_measure(self, additions: Sequence[float]) -> tuple[SensorReading, Lab]:
         """The core of every round: add, mix, look at the result."""

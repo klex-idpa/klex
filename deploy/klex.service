@@ -1,0 +1,30 @@
+# kleX device software (Q04): starts at boot without keyboard or screen.
+# Installed by deploy/install.sh, which fills in @USER@ and @DIR@.
+#
+# Restart=on-failure brings the software back after a crash. That is not a
+# restart of a process run (F62): the software always comes up in Leerlauf
+# with all actuators off, and only the dashboard can start anything.
+
+[Unit]
+Description=kleX Farbmischgerät
+After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+SupplementaryGroups=i2c spi gpio video
+WorkingDirectory=@DIR@
+Environment=KLEX_HW=real
+Environment=KLEX_DATA_DIR=@DIR@/data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@DIR@/.venv/bin/python -m klex.api
+Restart=on-failure
+RestartSec=5
+# Time for the software to switch pumps and stirrer off on shutdown.
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
