@@ -32,7 +32,10 @@ FAULT_KIND_TEXT: dict[FaultKind, str] = {
     FaultKind.MISSING: "keine Antwort",
     FaultKind.TIMEOUT: "Zeitüberschreitung",
     FaultKind.IO: "fehlerhafte Antwort",
+    FaultKind.STUCK: "lässt sich nicht abschalten",
 }
+UNKNOWN_COMPONENT = "unbekannte Komponente"
+UNKNOWN_FAULT = "unbekannter Fehler"
 
 # An actuator that cannot be relied on to be off. Only the emergency stop
 # helps then, because it cuts the power (F60).
@@ -51,6 +54,7 @@ def actuator_alarm(components: tuple[Component, ...]) -> str:
 
 
 def acknowledge_refused(components: tuple[Component, ...]) -> str:
+    """An actuator that may still be running: the emergency stop is needed."""
     return f"Quittieren ist noch nicht möglich. {actuator_alarm(components)}"
 
 
@@ -69,8 +73,19 @@ CANCELLED_BEFORE_START = "Vorgang vor dem Start abgebrochen"
 
 
 def fault_text(fault: Fault) -> str:
-    """One short line, for example ``Störung Farbsensor: keine Antwort``."""
-    return f"Störung {COMPONENT_TEXT[fault.component]}: {FAULT_KIND_TEXT[fault.kind]}"
+    """One short line, for example ``Störung Farbsensor: keine Antwort``.
+
+    Never raises: this text is built on the way into a safe stop, and a part
+    or a kind added to the hardware layer later must not break that path.
+    """
+    part = COMPONENT_TEXT.get(getattr(fault, "component", None), UNKNOWN_COMPONENT)
+    kind = FAULT_KIND_TEXT.get(getattr(fault, "kind", None), UNKNOWN_FAULT)
+    return f"Störung {part}: {kind}"
+
+
+def acknowledge_blocked(fault: Fault) -> str:
+    """An actuator that does not take up service again, but is off."""
+    return f"Quittieren ist noch nicht möglich: {fault_text(fault)}."
 
 
 COMMAND_TEXT: dict[str, str] = {
@@ -130,6 +145,10 @@ _CALIBRATION_REASONS: dict[str, dict[str, str]] = {
             "(falsche oder verdrehte Karte, leere Fotobox)"
         ),
         "bad_frame": "das Kamerabild hat ein unerwartetes Format",
+        "no_layout": (
+            "die geladene Referenz ist eine Liste einzelner Farbfelder ohne Raster, "
+            "bitte die Kamerakalibrierung mit Einzelfeldern verwenden"
+        ),
     },
     "patch": {
         "not_flat": "es ist im Bild nicht einfarbig und bedeckt den Messort nicht ganz",
