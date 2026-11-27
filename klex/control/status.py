@@ -46,6 +46,7 @@ class Command(StrEnum):
     RESET = "reset"
     START_DATA_CAPTURE = "start_data_capture"
     ADD_DATA_POINT = "add_data_point"
+    MEASURE_CUP = "measure_cup"
     CONFIRM_CUP_CHANGE = "confirm_cup_change"
     START_SELFTEST = "start_selftest"
     RETRAIN_MODEL = "retrain_model"
@@ -200,6 +201,8 @@ class Status:
     recipe: Recipe | None
     cup_ml: Volumes
     last_measurement: Lab | None
+    # The same measurement as ten normalised sensor values (0 dark, 1 white).
+    last_channels: tuple[float, ...] | None
     last_delta_e: float | None
     history: tuple[RoundInfo, ...]
     run_id: int | None
