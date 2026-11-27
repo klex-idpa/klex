@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from klex.color.mix import Volumes
 from klex.color.optimizer import Recipe
 from klex.color.reference import Patch
 from klex.control.status import SelftestResult
@@ -17,6 +18,10 @@ from klex.vision.api import CameraCalibration
 class DataCaptureSession:
     base: str  # the series of each cup is derived from it
     rng: np.random.Generator
+    # Additions per cup from collection_plan. None: random additions.
+    plan: list[list[Volumes]] | None = None
+    plan_seed: int = 0
+    step: int = 0  # planned additions already made into the current cup
     cup_number: int = 1
     points_in_cup: int = 0
     points_total: int = 0

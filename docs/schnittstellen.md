@@ -720,12 +720,22 @@ Eine Zugabe, die den Becher über `max_volume_ml` füllen würde, wird vor dem D
 
 | Befehl | erlaubt | Wirkung |
 |---|---|---|
-| `start_data_capture(series=None, seed=None)` | Leerlauf, Sensor kalibriert | Modus `data_capture`, frischer Becher. `series` benennt die Sitzung, jeder Becher bekommt daraus seine Serie (`<series>-b1`, `-b2`, ...). |
-| `add_data_point(additions_ml=None)` | Modus `data_capture`, kein Becherwechsel verlangt | Zugabe dosieren (fünf Mengen in ml, ohne Angabe eine zufällige), rühren, messen, Datenpunkt mit dem **gesamten** Becherinhalt speichern (kumulativ). Eine Zugabe, die nicht mehr passt, wird abgelehnt. |
+| `start_data_capture(series=None, seed=None, random=False)` | Leerlauf, Sensor kalibriert | Modus `data_capture`, frischer Becher. `series` benennt die Sitzung, jeder Becher bekommt daraus seine Serie (`<series>-b1`, `-b2`, ...). Zugaben ohne Mengenangabe folgen dem Erfassungsplan des Modelltrainings (`collection_plan`, Abschnitt 5), mit `random=True` sind sie zufällig. |
+| `add_data_point(additions_ml=None)` | Modus `data_capture`, kein Becherwechsel verlangt | Zugabe dosieren (fünf Mengen in ml, ohne Angabe die nächste des Plans oder eine zufällige), rühren, messen, Datenpunkt mit dem **gesamten** Becherinhalt und den normierten Sensorkanälen speichern (kumulativ). Eine Zugabe, die nicht mehr passt, wird abgelehnt. |
 | `confirm_cup_change()` | Modus `data_capture` | neuer leerer Becher, neue Serie |
 | `end_session()` | Modus `data_capture` und in jeder Kalibrierung | Sitzung beenden, zurück in Leerlauf |
 
-Passt die nächste zufällige Zugabe (`control.data_capture_addition_ml`) nicht mehr in den Becher, steht `status.prompt = "cup_change"` und `add_data_point` ist gesperrt, bis der Becherwechsel bestätigt ist. `status.data_capture`: `series`, `cup_number`, `points_in_cup`, `points_total`, `room_ml`.
+Sind die Zugaben des Plans für diesen Becher gemacht (im Zufallsbetrieb: passt die nächste Zugabe von `control.data_capture_addition_ml` nicht mehr in den Becher), steht `status.prompt = "cup_change"` und `add_data_point` ist gesperrt, bis der Becherwechsel bestätigt ist. Der Plan füllt die Becher absichtlich verschieden voll und gibt in einzelnen Schritten nur Wasser zu. Nach dem letzten Becher des Plans (zehn) geht es mit einem neuen Plan weiter. `status.data_capture`: `series`, `cup_number`, `points_in_cup`, `points_total`, `room_ml`, `source` (`plan` oder `random`), `steps_left_in_cup` (verbleibende Zugaben des Plans, im Zufallsbetrieb `None`). In der Datenbank trägt jeder Datenpunkt seine Herkunft in `source`: `plan`, `random` oder `manual`.
+
+**Modell (F20, F24)**
+
+| Befehl | erlaubt | Wirkung |
+|---|---|---|
+| `retrain_model()` | Leerlauf, Modus `none` | Erstellt das Mischmodell neu aus allen gespeicherten Datenpunkten (`refit_model(db, settings, include_runs=False)`, Abschnitt 5), speichert es und nimmt Modell und Optimierer sofort in Betrieb. Läuft im Arbeits-Thread: `busy` und `status.model.training` gelten, solange gerechnet wird, in dieser Zeit ist kein Befehl erlaubt (auch nicht `abort`, es bewegt sich nichts). |
+
+Ergebnis in `status.message`: bei Erfolg `Modell neu erstellt: <Variante>, mittleres Delta E <x> auf den Prüfdaten`, bei zu wenig Datenpunkten ein Hinweis; das ist keine Störung, das Gerät bleibt in Leerlauf. `status.model` (`ModelInfo`) beschreibt das Modell, aus dem die Rezepte kommen: `name` (Variante), `fitted` (`False`: geschätzte Koeffizienten, noch keine Messdaten), `training`, `trained_at` und `comparison` (das `Comparison.to_dict()` des letzten Trainings seit dem Start, sonst `None`).
+
+Jeder gemessene Durchgang eines Mischvorgangs (auch im Selbsttest) wird zusätzlich als Datenpunkt gespeichert, mit Becherinhalt, Messwert und Sensorkanälen: Serie `run-<run_id>`, `source` = `mix` oder `selftest`. So lernt das Modell aus dem normalen Betrieb (Risikotabelle, Kapitel 7.3). Darum liest `retrain_model` nur Datenpunkte und nicht noch einmal die Durchgänge.
 
 **Selbsttest (F52)**
 
@@ -780,6 +790,7 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 | `hardware_faults` | Störungen, die beim Start oder beim letzten Quittieren gefunden wurden |
 | `calibrated` | Datum der gültigen Kalibrierung je Art (`pump`, `camera`, `sensor`), `None` wenn keine vorliegt |
 | `data_capture`, `selftest`, `calibration` | Angaben zum offenen Ablauf, sonst `None` |
+| `model` | `ModelInfo` des Modells in Betrieb: `name`, `fitted`, `training`, `trained_at`, `comparison` |
 
 ### Meldungen (Q06)
 
