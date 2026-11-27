@@ -105,6 +105,11 @@ NOT_ALLOWED_IN_IDLE = {
     "run_pump_calibration": {},
     "enter_pump_amount": {"measured_ml": 20.0},
     "capture_camera_calibration": {},
+    "capture_flat_frame": {},
+    "skip_flat_frame": {},
+    "capture_patch": {},
+    "remove_patch": {"patch": 0},
+    "finish_patch_calibration": {},
     "measure_sensor_step": {},
     "save_calibration": {},
     "end_session": {},
@@ -118,6 +123,7 @@ ALLOWED_IN_IDLE = {
     "retrain_model": {},
     "start_pump_calibration": {"channel": 0},
     "start_camera_calibration": {},
+    "start_patch_calibration": {},
     "start_sensor_calibration": {},
 }
 
