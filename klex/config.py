@@ -161,6 +161,15 @@ class VisionSettings:
     # F11: where the reference card lies in the frame, as shares of the frame
     # (left, top, right, bottom). The card has a fixed place in the photo box.
     card_region: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+    # F11 with single patches (a strip of a colour fan): the part of the frame
+    # a patch must cover, in the same form. It is the place where objects go.
+    patch_region: tuple[float, float, float, float] = (0.4, 0.4, 0.6, 0.6)
+    # Columns and rows of the blocks a frame of the empty floor is cut into to
+    # measure the loss of light towards the edges.
+    flat_grid: tuple[int, int] = (12, 8)
+    # Largest relative difference between a block of that frame and an even
+    # falloff. Above it the box was not empty or the light is uneven.
+    flat_max_deviation: float = 0.05
     # Share of a patch cut away on each side, to stay clear of its border.
     patch_inset: float = 0.25
     # Share of the darkest and of the brightest pixels of a patch left out of
@@ -206,6 +215,14 @@ class VisionSettings:
     # Colours whose shares differ by less than this are ordered by lightness,
     # so that noise cannot swap them between two captures.
     share_tie: float = 0.02
+
+    def __post_init__(self) -> None:
+        for name in ("card_region", "patch_region"):
+            left, top, right, bottom = getattr(self, name)
+            if not (0.0 <= left < right <= 1.0 and 0.0 <= top < bottom <= 1.0):
+                raise ConfigError(f"vision.{name} must be (left, top, right, bottom) within 0 to 1")
+        if min(self.flat_grid) < 3:
+            raise ConfigError("vision.flat_grid needs at least 3 columns and 3 rows")
 
 
 @dataclass(frozen=True)

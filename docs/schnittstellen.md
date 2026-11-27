@@ -458,7 +458,7 @@ colours = vision.dominant_colours(frame, calibration)  # F12
 
 | Element | Bedeutung |
 |---|---|
-| `calibrate(frame, card) -> CameraCalibration` | Korrektur aus einem Bild der Referenzkarte. Wirft `ValueError`, wenn die Karte nicht auswertbar ist (Gründe siehe unten). |
+| `calibrate(frame, card) -> CameraCalibration` | Korrektur aus einem Bild einer Referenzkarte mit Raster. Wirft `CalibrationError` (ein `ValueError`), wenn die Karte nicht auswertbar ist (Gründe siehe unten). Für einzelne Farbfelder (Farbfächer) siehe «Kalibrierung aus Einzelfeldern». |
 | `to_lab(pixels, calibration) -> ndarray` | Kamera-RGB (`uint8`, Form (..., 3)) nach CIELAB, gleiche Form. Ohne Ausgleich des Randabfalls, weil die Bildpunkte keinen Ort haben. |
 | `dominant_colours(frame, calibration) -> list[DominantColour]` | drei bis fünf dominante Farben des Gegenstands, ohne den Boden der Fotobox. Weniger, wenn der Gegenstand nicht so viele verschiedene Farben hat. **Leere Liste, wenn kein Gegenstand in der Box liegt.** |
 
@@ -472,10 +472,13 @@ Das Objekt aus `create_vision` (`klex.vision.pipeline.KlexVision`) bietet über 
 |---|---|
 | `calibration_report(frame, card) -> CalibrationReport` | dieselbe Kalibrierung mit Restabweichung pro Farbfeld, für die Anzeige im Dashboard und das Testprotokoll (F11) |
 | `compare_forms(frame, card) -> list[FormResult]` | alle Korrekturformen auf demselben Bild, beste zuerst (Grundlage des Entscheids unten) |
+| `start_patch_calibration(reference) -> PatchCalibrator` | Kalibrierung aus Einzelfeldern beginnen, ein Bild pro Farbfeld (siehe unten) |
+| `calibrate_patches(captures, reference, flat=None) -> CameraCalibration` | dasselbe in einem Aufruf aus einer fertigen Liste von `PatchCapture(frame, lab, name)` |
+| `patch_colour(frame, calibration) -> Lab` | CIELAB eines einzelnen Farbfelds am Ort `vision.patch_region` |
 | `frame_to_lab(frame, calibration) -> ndarray` | ganzes Bild nach CIELAB, mit Ausgleich des Randabfalls |
 | `patch_colours(frame, card, calibration) -> ndarray` | CIELAB jedes Kartenfelds in einem Bild, Form (Felder, 3) |
 
-`CalibrationReport`: `calibration`, `patches` (je Feld `index`, `name`, `nominal`, `measured`, `delta_e`, `holdout_delta_e`; bei einem überbelichteten Feld sind die letzten drei `None`), `gamma`, `falloff`, dazu `mean_delta_e`, `max_delta_e`, `holdout_mean_delta_e`, `holdout_median_delta_e`, `holdout_max_delta_e`.
+`CalibrationReport`: `calibration`, `patches` (je Feld `index`, `name`, `nominal`, `measured`, `delta_e`, `holdout_delta_e`; bei einem überbelichteten Feld sind die letzten drei `None`), `gamma`, `falloff`, dazu `mean_delta_e`, `max_delta_e`, `holdout_mean_delta_e`, `holdout_median_delta_e`, `holdout_max_delta_e`. Die drei `holdout_`-Werte sind `None`, wenn zu wenige Felder da sind, um welche auszulassen.
 
 ### Feste Aufnahmeeinstellungen (F10), verbindlich für S6
 
@@ -524,7 +527,17 @@ Ablauf: Karte in die Fotobox, ein Bild, `calibrate`.
 
 **Ablage in `CameraCalibration`.** `method = "klex-rgb-xyz-linear"`. `matrix` hat vier Zeilen: Zeilen 1 bis 3 sind die Matrix nach XYZ, Zeile 4 ist `(gamma, fx, fy)`.
 
-**`ValueError`** («Karte nicht auswertbar») bei: falschem Bildformat; einem Feld mit weniger als `vision.patch_min_pixels` Bildpunkten; einem Feld, das nicht einfarbig ist (Streuung über `vision.patch_max_std`, die Karte liegt nicht am eingestellten Ort); zu wenigen brauchbaren Feldern (überbelichtete Felder ab `vision.saturation_level` werden ausgelassen, nötig sind mindestens 8); einer mittleren Restabweichung über `vision.max_calibration_delta_e` (5.0: falsche Karte, verdrehte Karte, leere Box).
+**Fehler.** Jede nicht berechenbare Kalibrierung wirft `klex.vision.calibration.CalibrationError`, eine Unterklasse von `ValueError`, mit zwei Attributen: `reason` (maschinenlesbar) und `patch` (Nummer des betroffenen Felds ab 1, sonst `None`). Die englischen Meldungstexte sind unverändert; wer bisher Textteile ausgewertet hat, stellt auf `reason` um.
+
+| `reason` | Bedeutung | `patch` |
+|---|---|---|
+| `bad_frame` | Bild hat nicht das Format `uint8` (Höhe, Breite, 3); Weissbild überbelichtet | `None` |
+| `too_small` | Feld hat weniger als `vision.patch_min_pixels` Bildpunkte (Weissbild: kleiner als das Raster) | Nummer |
+| `not_flat` | Feld ist nicht einfarbig (Streuung über `vision.patch_max_std`): Karte oder Farbfeld liegt nicht am eingestellten Ort. Weissbild: Box nicht leer oder ungleichmässig beleuchtet. | Nummer, beim Weissbild `None` |
+| `too_few_patches` | zu wenige brauchbare Felder (überbelichtete ab `vision.saturation_level` zählen nicht), oder die Felder liegen farblich zu nah beieinander (zum Beispiel nur Grautöne) | `None` |
+| `residual_too_high` | mittlere Restabweichung über `vision.max_calibration_delta_e` (5.0): falsche oder verdrehte Karte, leere Box, falsche Sollwerte | `None` |
+
+Mindestzahl brauchbarer Felder für die Matrix 3×3: 8 mit Karte (Randabfall wird mitbestimmt), 7 mit Einzelfeldern. Regel: doppelt so viele Gleichungen wie Unbekannte.
 
 **Entscheid über die Form der Korrektur.** Verglichen wurden vier Formen, je mit und ohne Randabfall, nach der Restabweichung auf Feldern, die nicht in die Ausgleichsrechnung eingingen (24 Felder in 6 Gruppen, jede Gruppe einmal ausgelassen). Mittel über zehn simulierte Aufnahmen, Delta E 2000:
 
@@ -540,6 +553,42 @@ Ablauf: Karte in die Fotobox, ein Bild, `calibrate`.
 | Polynom 2. Grades | nein | 0.61 | 0.99 | 0.79 | 3.45 |
 
 Gewählt ist die **Matrix 3×3 mit Randabfall**. Der Randabfall senkt die Abweichung auf ausgelassenen Feldern um rund ein Drittel. Die Formen mit mehr Termen passen die verwendeten Felder besser an, die ausgelassenen aber nicht besser oder schlechter: Sie lernen das Rauschen. Die Konstante bringt 0.01 und ist damit nicht belegt. Das Maximum stammt in allen Zeilen vom Feld «cyan»: Es liegt ausserhalb von sRGB, die simulierte Kamera kann es nicht darstellen. Der Entscheid gilt für den Simulator, dessen Kamera genau eine Matrix und eine Kennlinie hat. **Am Gerät wiederholen:** `vision.compare_forms(bild, karte)` auf einem echten Bild der Karte; Form und Randabfall sind Einstellungen (`vision.correction`, `vision.correct_falloff`), ohne Codeänderung umstellbar.
+
+### Kalibrierung aus Einzelfeldern (F11)
+
+Für eine Referenz ohne Raster, zum Beispiel einen Farbfächer (RAL): Jedes Farbfeld wird einzeln an den Ort gelegt, an dem sonst der Gegenstand liegt, und aufgenommen. Rund 20 bis 24 Felder, verteilt über den Farbraum, mit Weiss, Grautönen und Schwarz. Welche der beiden Kalibrierungen benutzt wird, entscheidet der Aufrufer; das Ergebnis ist in beiden Fällen dieselbe `CameraCalibration` (`method = "klex-rgb-xyz-linear"`, `card` = Name der Referenz), alles danach bleibt gleich.
+
+```python
+calibrator = vision.start_patch_calibration("RAL K7")  # Beginn
+calibrator.set_flat(hw.camera.capture())  # leere Fotobox, freiwillig, jederzeit
+sample = calibrator.add_patch(hw.camera.capture(), patch.name, patch.lab)  # je Farbfeld
+report = calibrator.finish()  # Abschluss: CalibrationReport
+db.save_calibration(CalibrationKind.CAMERA, report.calibration.to_dict(), at=hw.clock.wall())
+```
+
+| Element von `PatchCalibrator` | Bedeutung |
+|---|---|
+| `set_flat(frame)` | Weissbild: Bild des leeren Bodens oder eines weissen Blatts, liefert den Randabfall. Wirft `CalibrationError` (`not_flat`, `bad_frame`, `too_small`); das bisherige Weissbild bleibt dann gültig. |
+| `has_flat` | ob ein Weissbild vorliegt |
+| `add_patch(frame, name, lab) -> PatchSample` | wertet das Bild sofort aus und behält nur den Mittelwert. Wirft `CalibrationError` (`not_flat`, `too_small`, `bad_frame`), dann wurde nichts aufgenommen und der Benutzer kann das Feld zurechtrücken. Derselbe `name` noch einmal ersetzt das Feld (Wiederholung). `sample.saturated` ist `True` bei einem überbelichteten Feld: Es bleibt in der Liste, geht aber nicht in die Rechnung ein. |
+| `remove_patch(name)` | Feld wieder entfernen |
+| `samples` | Felder bisher, in der Reihenfolge der ersten Aufnahme (`index`, `name`, `rgb`, `saturated`) |
+| `usable`, `needed`, `can_finish` | Anzahl brauchbarer Felder, Mindestzahl (7), ob `finish` genug Felder hat |
+| `finish(holdout=True) -> CalibrationReport` | Ausgleichsrechnung über alle Felder, mit Restabweichung pro Feld. Wirft `CalibrationError` (`too_few_patches`, `residual_too_high`). Der `PatchCalibrator` bleibt danach benutzbar: Felder ergänzen oder ersetzen und erneut abschliessen. |
+| `compare_forms() -> list[FormResult]` | Vergleich der Korrekturformen auf den Feldern bisher, für den Entscheid am Gerät |
+
+**Feld finden.** `vision.patch_region` (Standard die mittleren 20 % des Bilds in beiden Richtungen) ist der Bildausschnitt, den ein Farbfeld ganz bedecken muss. Mittelwert und Prüfung «einfarbig» sind dieselben wie bei der Karte. Der Ausschnitt ist am Gerät an den Farbfächer anzupassen.
+
+**Randabfall.** Alle Felder liegen am selben Ort. Dort ist der Randabfall ein einziger fester Faktor, den die Matrix aufnimmt; aus den Feldern lässt er sich nicht bestimmen. Deshalb:
+
+- **Mit Weissbild** (empfohlen): Das Bild wird in `vision.flat_grid` (12 × 8) Blöcke geteilt, die Helligkeit jedes Blocks mit dem angepassten `gamma` linearisiert, und `c · (1 − fx·u² − fy·v²)` daran angepasst. Weicht ein Block um mehr als `vision.flat_max_deviation` (5 %) davon ab, ist das Bild kein Weissbild (`not_flat`). Die Matrix wird mit diesen festen Faktoren gerechnet.
+- **Ohne Weissbild:** `fx = fy = 0`. Die Farben stimmen am Ort der Felder; zum Bildrand hin werden sie dunkler gemessen.
+
+Im Simulator: Der Boden der leeren Box ist ohne Weissbild in der Ecke um L 4 dunkler als in der Mitte, mit Weissbild um weniger als 0.1. Die Restabweichung auf ausgelassenen Feldern ist in beiden Fällen 0.57 (gleich wie mit Karte), ein Gegenstand mit drei Farben kommt in beiden Fällen innerhalb Delta E 2 zurück. Ein Bild der leeren Box genügt als Weissbild, solange der Boden sauber und gleichmässig hell ist; sonst ein weisses Blatt einlegen. `vision.correct_falloff = false` schaltet den Ausgleich ganz ab.
+
+**Referenzdaten.** `add_patch` braucht nur Name und CIELAB-Wert, also `Patch(name, lab)` aus `klex.color.reference`. Eine Liste beliebiger benannter Farben lässt sich schon heute als `ReferenceCard` mit `rows = 1` und `columns = Anzahl` in `data/referenzkarte.json` ablegen. Die Werte müssen auf der kleX-Skala stehen (D65, 2 Grad); Lichtart und Beobachter der Herstellerangabe speichert `ReferenceCard` noch nicht.
+
+**Für die Steuerung (S4):** Beginn `vision.start_patch_calibration(name)`, pro Aufnahme `add_patch` (Fehler mit `reason` an den Benutzer, nächstes Feld erst nach Erfolg), freiwillig `set_flat`, Abschluss `finish()` sobald `can_finish`, speichern wie bisher. Die Kalibrierung mit einem Kartenbild (`calibrate`) bleibt daneben bestehen.
 
 ### Dominante Farben (F12)
 
