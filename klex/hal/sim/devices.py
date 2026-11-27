@@ -45,6 +45,9 @@ class _SimDevice:
         self._initialised = True
 
     def check(self) -> Fault | None:
+        return self._injected_fault()
+
+    def _injected_fault(self) -> Fault | None:
         kind = self.world.fault_of(self.component)
         return None if kind is None else Fault(self.component, kind, _FAULT_TEXT[kind])
 
@@ -56,12 +59,16 @@ class _SimDevice:
             raise SafetyViolation(f"{self.component.value} used before initialise()")
 
     def _raise_if_faulty(self) -> None:
-        fault = self.check()
+        fault = self._injected_fault()
         if fault is None:
             return
         if fault.kind is FaultKind.TIMEOUT:
             self.world.clock.sleep(self.timeout_s)
         raise HardwareFault(fault)
+
+
+def _stuck(component: Component, doing: str) -> Fault:
+    return Fault(component, FaultKind.IO, f"{doing}: the output does not respond")
 
 
 class SimPumpBank(_SimDevice):
@@ -72,6 +79,7 @@ class SimPumpBank(_SimDevice):
         self._armed = False
         self._running: int | None = None
         self._cancel: threading.Event | None = None
+        self._off_failed = False
 
     def initialise(self) -> None:
         with self.world.lock:
@@ -82,8 +90,10 @@ class SimPumpBank(_SimDevice):
             # that was switched off halfway.
             if self._cancel is not None:
                 self._cancel.set()
-            self.world.set_pump_signal(None)
+            if not self.world.set_pump_signal(None):
+                raise HardwareFault(_stuck(self.component, "initialise"))
             super().initialise()
+            self._off_failed = False
             self._armed = True
 
     def is_armed(self) -> bool:
@@ -91,6 +101,18 @@ class SimPumpBank(_SimDevice):
 
     def running(self) -> int | None:
         return self._running
+
+    def check(self) -> Fault | None:
+        # Same wording as the real pump bank, the dashboard shows it.
+        if self._off_failed:
+            return Fault(
+                self.component,
+                FaultKind.IO,
+                "a pump output could not be switched off, the hardware cut-off must be used",
+            )
+        if self.world.output_jammed(self.component):
+            return _stuck(self.component, "check")
+        return super().check()
 
     def run(self, channel: int, seconds: float) -> PumpRun:
         # bool is an int in Python; the real pump bank refuses it as well.
@@ -106,18 +128,24 @@ class SimPumpBank(_SimDevice):
         self._raise_if_faulty()
         with self.world.lock:
             self._refuse_if_unsafe()
+            if not self.world.set_pump_signal(channel, seconds):
+                raise HardwareFault(_stuck(self.component, "start pump"))
             cancel = threading.Event()
             self._cancel = cancel
             self._running = channel
-            self.world.set_pump_signal(channel, seconds)
         try:
             completed = clock.sleep(seconds, cancel)
         finally:
             with self.world.lock:
                 ran = self.world.pump_signal_seconds()
-                self.world.set_pump_signal(None)
+                switched_off = self.world.set_pump_signal(None)
                 self._running = None
                 self._cancel = None
+                if not switched_off:
+                    self._off_failed = True
+        if not switched_off:
+            # As with the real pump bank: no PumpRun, the pump may still run.
+            raise HardwareFault(_stuck(self.component, "stop pump"))
         # The time the signal was on, not the time this thread was away: a
         # late wake-up must not show up as a longer run.
         return PumpRun(channel, seconds, seconds if completed else min(seconds, ran), completed)
@@ -133,7 +161,8 @@ class SimPumpBank(_SimDevice):
     def safe_stop(self) -> None:
         with self.world.lock:
             self._armed = False
-            self.world.set_pump_signal(None)
+            if not self.world.set_pump_signal(None):
+                self._off_failed = True
             if self._cancel is not None:
                 self._cancel.set()
 
@@ -149,12 +178,16 @@ class SimStirrer(_SimDevice):
         super().__init__(world)
         self._armed = False
         self._on = False
+        self._off_failed = False
 
     def initialise(self) -> None:
         with self.world.lock:
             self._armed = False
-            self._switch(False)
+            if not self.world.set_stirrer_signal(False):
+                raise HardwareFault(_stuck(self.component, "initialise"))
+            self._on = False
             super().initialise()
+            self._off_failed = False
             self._armed = True
 
     def is_armed(self) -> bool:
@@ -163,29 +196,48 @@ class SimStirrer(_SimDevice):
     def is_on(self) -> bool:
         return self._on
 
+    def check(self) -> Fault | None:
+        # Same wording as the real stirrer, the dashboard shows it.
+        if self._off_failed:
+            return Fault(
+                self.component,
+                FaultKind.IO,
+                "the stirrer could not be switched off, the hardware cut-off must be used",
+            )
+        if self.world.output_jammed(self.component):
+            return _stuck(self.component, "check")
+        return super().check()
+
     def on(self) -> None:
         with self.world.lock:
             if not self._armed:
                 raise SafetyViolation("stirrer is not armed, call initialise() first")
             self._raise_if_faulty()
-            self._switch(True)
+            if not self.world.set_stirrer_signal(True):
+                # The real driver tries to switch off again after a failed
+                # switch-on, which fails as well on a jammed output.
+                self._off_failed = True
+                self._on = False
+                raise HardwareFault(_stuck(self.component, "switch on"))
+            self._on = True
 
     def off(self) -> None:
         with self.world.lock:
-            self._switch(False)
+            self._on = False
+            if not self.world.set_stirrer_signal(False):
+                self._off_failed = True
+                raise HardwareFault(_stuck(self.component, "switch off"))
 
     def safe_stop(self) -> None:
         with self.world.lock:
             self._armed = False
-            self._switch(False)
+            self._on = False
+            if not self.world.set_stirrer_signal(False):
+                self._off_failed = True
 
     def close(self) -> None:
         self.safe_stop()
         super().close()
-
-    def _switch(self, on: bool) -> None:
-        self._on = on
-        self.world.set_stirrer_signal(on)
 
 
 class SimColourSensor(_SimDevice):
