@@ -63,6 +63,15 @@ class MixingSettings:
     # Not from the Pflichtenheft: a correction must promise at least this gain
     # in Delta E, otherwise "no addition improves the mix" (F44).
     min_improvement_delta_e: float = 0.2
+    # Not from the Pflichtenheft: settings of the numerical search (F21, F43).
+    # The problem is not convex, so the optimizer starts from several mixes:
+    # the best of ``optimizer_candidates`` random ones.
+    optimizer_starts: int = 6
+    optimizer_candidates: int = 2000
+    # Not from the Pflichtenheft: what filling the whole cup may cost in
+    # Delta E. Makes the optimizer prefer the smaller of two equally good
+    # additions, so that volume stays free for later rounds (F32).
+    volume_penalty_delta_e: float = 2.0
 
 
 @dataclass(frozen=True)
@@ -95,6 +104,10 @@ class SensorSettings:
     atime: int = 29
     astep: int = 599
     led_current_ma: int = 12
+    # Not from the Pflichtenheft: pull of the calibration matrix towards the
+    # ideal sensor (F41). Larger values give a calmer matrix, smaller ones a
+    # closer fit to the reference patches.
+    calibration_ridge: float = 1e-3
 
 
 @dataclass(frozen=True)
@@ -196,6 +209,11 @@ class VisionSettings:
 class ModelSettings:
     train_fraction: float = 0.8  # F20, T06: share of data points used for training
     repeat_mix_delta_e: float = 3.0  # T17 (vorläufig)
+    # Not from the Pflichtenheft: everything below is our own choice.
+    split_seed: int = 0  # which data points end up in the test part (T06)
+    min_data_points: int = 10  # fewer points than this are not fitted
+    mlp_hidden_units: int = 12  # F24: size of the one hidden layer
+    mlp_alpha: float = 0.01  # F24: weight decay of the neural net
 
 
 @dataclass(frozen=True)

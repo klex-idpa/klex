@@ -1,11 +1,16 @@
-"""Mixing model interface (F20, F24). Implementation: session S3.
+"""Mixing model interface (F20, F24).
 
-The model answers one question: which colour does a mix of the five liquids
+The model answers one question: which colour does the content of the cup
 have? It is built from data points measured on the device itself (F51).
+
+Two variants implement it: ``klex.color.absorption`` (linear absorption on the
+spectral channels) and ``klex.color.neural`` (small neural net). Which one runs
+in operation is decided by the comparison in ``klex.color.training`` (F24).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,8 +56,25 @@ class MixingModel(Protocol):
     name: str
     """Short identifier of the variant, stored with every saved model."""
 
+    def predict_volumes(self, volumes_ml: Sequence[float] | np.ndarray) -> Lab:
+        """Colour of a cup content: five volumes in ml.
+
+        This is the main entry. The colour may depend on how much of a dye is
+        in the light path and not only on the shares, so the model is asked
+        with the content in ml. An empty cup is the white ground.
+        """
+        ...
+
+    def predict_volumes_many(self, volumes_ml: np.ndarray) -> np.ndarray:
+        """Same for an (n, 5) array, returns an (n, 3) array of L, a, b."""
+        ...
+
     def predict(self, fractions: Sequence[float] | np.ndarray) -> Lab:
-        """Colour of a mix. ``fractions``: five shares that sum to 1."""
+        """Colour of a mix given as five shares that sum to 1 (F20).
+
+        Kept for callers that only know shares: answers for a cup filled to
+        the first mix volume.
+        """
         ...
 
     def predict_many(self, fractions: np.ndarray) -> np.ndarray:
@@ -73,20 +95,35 @@ def evaluate_model(model: MixingModel, points: Sequence[DataPoint]) -> FitReport
     """Delta E between prediction and measurement on ``points`` (T06)."""
     if not points:
         raise ValueError("no data points")
-    predicted = model.predict_many(np.array([p.fractions() for p in points]))
+    predicted = model.predict_volumes_many(np.array([p.volumes_ml for p in points]))
     measured = np.array([p.lab.as_tuple() for p in points])
     delta = delta_e_2000_many(predicted, measured)
     return FitReport(len(points), float(delta.mean()), float(delta.max()))
 
 
-def create_mixing_model(settings: Settings) -> MixingModel:
-    """The model used in operation: the saved one, otherwise an unfitted one.
+def load_model(path: Path) -> MixingModel:
+    """Load a saved model of either variant; the file names its variant."""
+    from klex.color.absorption import AbsorptionModel
+    from klex.color.neural import NeuralModel
 
-    S3 replaces the body with its own variants (F24) and their selection.
+    variants = {cls.name: cls for cls in (AbsorptionModel, NeuralModel)}
+    name = json.loads(path.read_text(encoding="utf-8")).get("model")
+    if name not in variants:
+        raise ValueError(f"{path} holds an unknown model: {name!r}")
+    return variants[name].load(path)
+
+
+def create_mixing_model(settings: Settings) -> MixingModel:
+    """The model used in operation.
+
+    That is the saved one: the variant the comparison on the test data chose
+    (F24, ``klex.color.training``). Before any model has been trained it is an
+    absorption model with guessed coefficients, so that the flows can be tried
+    out. Its ``fitted`` attribute is False then.
     """
-    from klex.color.placeholder import PlaceholderMixingModel
+    from klex.color.absorption import AbsorptionModel
 
     path = settings.paths.models_dir / MODEL_FILE_NAME
     if path.is_file():
-        return PlaceholderMixingModel.load(path)
-    return PlaceholderMixingModel()
+        return load_model(path)
+    return AbsorptionModel(settings)

@@ -1,6 +1,6 @@
 """Optimizer interface: first recipe and corrections (F21 to F23, F43, F44).
 
-Implementation: session S3.
+Implementation: ``klex.color.recipe``.
 """
 
 from __future__ import annotations
@@ -23,14 +23,19 @@ class Recipe:
     aimed_at: Lab  # the lightened target the recipe was computed for (F23)
     volumes_ml: Volumes  # per channel, sums to Settings.mixing.first_mix_ml
     predicted: Lab  # model prediction for these volumes
-    # Delta E between prediction and aimed_at: how well the model can hit what
-    # it aims for. This is the "expected deviation" shown before the start and
-    # compared with the unreachable threshold (F22).
+    # The "expected deviation" shown before the start (F22): the smallest
+    # Delta E to the real target that the model can reach with any mix. It
+    # says whether the colour is within reach of the five liquids and does not
+    # contain the deliberate lightening of the first mix.
     expected_delta_e: float
-    # Delta E between prediction and the real target. Contains the deliberate
-    # lightening of F23, so it is not a measure of reachability.
+    # Delta E between the prediction for the first mix and the real target.
+    # Contains the lightening of F23, so it is what the first measurement
+    # should show, not a measure of reachability.
     delta_e_to_target: float
     reachable: bool  # expected_delta_e <= Settings.mixing.unreachable_delta_e
+    # Delta E between the prediction for the first mix and aimed_at: how well
+    # the first mix hits the lightened colour it was computed for.
+    first_mix_delta_e: float = 0.0
 
     @property
     def total_ml(self) -> float:
@@ -58,9 +63,10 @@ class Optimizer(Protocol):
     def first_recipe(self, target: Lab) -> Recipe:
         """Recipe for the first mix.
 
-        Shares are not negative and sum to 100 %, the total is the first mix
-        volume (F21, F32). The recipe is returned even if it is not reachable,
-        so that the dashboard can show the expected deviation (F22).
+        Computed for the lightened target (F23). Shares are not negative and
+        sum to 100 %, the total is the first mix volume (F21, F32). The recipe
+        is returned even if the target is not reachable, so that the dashboard
+        can show the expected deviation (F22).
         """
         ...
 
@@ -77,7 +83,7 @@ class Optimizer(Protocol):
 
 
 def create_optimizer(model: MixingModel, settings: Settings) -> Optimizer:
-    """The optimizer used in operation. S3 replaces the body."""
-    from klex.color.placeholder import PlaceholderOptimizer
+    """The optimizer used in operation."""
+    from klex.color.recipe import ModelOptimizer
 
-    return PlaceholderOptimizer(model, settings)
+    return ModelOptimizer(model, settings)

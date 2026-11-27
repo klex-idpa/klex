@@ -15,8 +15,8 @@ Massgebend ist der Code. Dieses Dokument reicht aus, um mit S2, S3, S4, S5 und S
 | `klex/hal/sim/` | simuliertes Gerät | S1 |
 | `klex/hal/real/` | echte Treiber | S6 |
 | `klex/color/lab.py`, `mix.py`, `reference.py` | Farbmathematik, Volumen, Referenzkarte | S1, eingefroren |
-| `klex/color/model.py`, `optimizer.py`, `sensor_calibration.py` | Schnittstellen und Fabrikfunktionen | S1 (Typen eingefroren), S3 ersetzt den Rumpf der Fabrikfunktionen |
-| `klex/color/placeholder.py` | Platzhalter für Modell, Optimierer, Sensorkalibrierung | S1, wird von S3 abgelöst |
+| `klex/color/model.py`, `optimizer.py`, `sensor_calibration.py` | Schnittstellen und Fabrikfunktionen | S1 (Typen), S3 (Fabrikfunktionen, `predict_volumes`, geänderte Bedeutung von `Recipe`) |
+| `klex/color/absorption.py`, `neural.py`, `training.py`, `recipe.py`, `spectral.py` | Mischmodelle, Training und Vergleich, Optimierer, Sensorkalibrierung | S3 |
 | `klex/vision/api.py` | Schnittstelle Bildverarbeitung | S1 (Typen eingefroren), S2 ersetzt den Rumpf von `create_vision` |
 | `klex/vision/placeholder.py` | Platzhalter Bildverarbeitung | S1, wird von S2 abgelöst |
 | `klex/control/state.py` | Zustandsnamen, Endgründe | S1, eingefroren |
@@ -266,32 +266,76 @@ Besitzer: S1, eingefroren.
 
 ## 5. Mischmodell (`klex.color.model`)
 
-Schnittstelle: S1. Umsetzung: S3.
+Schnittstelle: S1. Umsetzung und Erweiterung um `predict_volumes`: S3.
 
 ```python
 model = create_mixing_model(settings)  # im Betrieb verwendetes Modell
+lab = model.predict_volumes(cup_ml)  # Farbe des Becherinhalts
 ```
+
+**Die Eingabe ist der Becherinhalt in ml, nicht nur die Anteile.** Der Sensor blickt von oben durch die Flüssigkeit auf den weissen Becherboden. Ob die Farbe von den Anteilen abhängt oder von der Menge Farbstoff im Lichtweg (dann hellt Wasser nicht auf), entscheiden erst die Messdaten des echten Geräts. Wer das Modell fragt, übergibt deshalb immer die fünf Volumen.
 
 | Element | Bedeutung |
 |---|---|
-| `model.name: str` | Kennung der Variante |
-| `model.predict(fractions) -> Lab` | Farbe einer Mischung. `fractions`: fünf Anteile mit Summe 1 (F20). |
-| `model.predict_many(fractions) -> ndarray` | Feld (n, 5) ergibt Feld (n, 3) mit L, a, b |
-| `model.fit(points) -> FitReport` | Modell aus Datenpunkten erstellen; Rückgabe ist die Güte auf diesen Punkten |
-| `model.save(path)` / `Klasse.load(path)` | speichern und laden |
-| `evaluate_model(model, points) -> FitReport` | Güte auf beliebigen Punkten, für den Vergleich auf Prüfdaten (T06) |
+| `model.name: str` | Kennung der Variante: `"absorption"` oder `"neural-net"` |
+| `model.fitted: bool` | `False`, solange das Modell nicht aus Datenpunkten erstellt wurde |
+| `model.predict_volumes(volumes_ml) -> Lab` | Farbe eines Becherinhalts, fünf Volumen in ml (F20). Leerer Becher ergibt Weiss. |
+| `model.predict_volumes_many(volumes_ml) -> ndarray` | Feld (n, 5) ergibt Feld (n, 3) mit L, a, b |
+| `model.predict(fractions) -> Lab`, `predict_many` | wie bisher mit fünf Anteilen (Summe 1). Antwortet für einen Becher mit `mixing.first_mix_ml`. Nur für Aufrufer, die kein Volumen kennen. |
+| `model.fit(points) -> FitReport` | Modell aus Datenpunkten erstellen; Rückgabe ist die Güte auf diesen Punkten. Weniger als fünf Punkte werfen `ValueError`. |
+| `model.save(path)` / `Klasse.load(path)` | speichern und laden (lesbares JSON) |
+| `load_model(path) -> MixingModel` | lädt eine Datei beider Varianten; die Datei nennt ihre Variante |
+| `evaluate_model(model, points) -> FitReport` | Güte auf beliebigen Punkten, rechnet mit den Volumen der Punkte (T06) |
 
-`DataPoint`: `volumes_ml` (gesamter Becherinhalt zum Zeitpunkt der Messung, fünf Werte in ml), `lab` (gemessene Farbe), `channels` (dieselbe Messung als zehn normierte Sensorwerte von 0 bis 1 aus `SensorCalibrator.normalise`, oder `None`). `channels` braucht das lineare Absorptionsmodell auf den Spektralkanälen (F24). `point.fractions()` ergibt die Anteile.
+`DataPoint`: `volumes_ml` (gesamter Becherinhalt zum Zeitpunkt der Messung, fünf Werte in ml), `lab` (gemessene Farbe), `channels` (dieselbe Messung als zehn normierte Sensorwerte von 0 bis 1 aus `SensorCalibrator.normalise`, oder `None`). `point.fractions()` ergibt die Anteile. **Datenpunkte immer mit `channels` speichern**, wenn ein Sensorwert vorliegt: Das Absorptionsmodell rechnet auf den Kanälen.
 
 `FitReport`: `n_points`, `mean_delta_e`, `max_delta_e`.
 
-`create_mixing_model(settings)` lädt `settings.paths.models_dir / "mischmodell.json"`, falls vorhanden, sonst ein ungefittetes Modell. S3 ersetzt den Rumpf dieser Funktion und regelt dort die Auswahl der Variante (F24).
+`create_mixing_model(settings)` lädt `settings.paths.models_dir / "mischmodell.json"`. Das ist die Variante, die der Vergleich gewählt hat (F24). Ohne Datei liefert die Funktion ein Absorptionsmodell mit geschätzten Koeffizienten (`fitted == False`), damit die Abläufe vor der ersten Datenerfassung ausprobiert werden können. Eine Datei mit unbekannter Variante wirft `ValueError`.
 
-Platzhalter: Beer-Lambert in drei Bändern (lineares RGB) mit geschätzten Koeffizienten; `fit` passt sie mit nichtnegativer Ausgleichsrechnung an.
+### Die zwei Varianten (F24)
+
+**Lineares Absorptionsmodell** (`klex.color.absorption.AbsorptionModel`, Hauptvariante). Pro Spektralkanal des Sensors ist die Absorbanz (negativer Logarithmus des normierten Kanalwerts) eine lineare Funktion des Becherinhalts. Die Koeffizienten werden je Kanal mit nichtnegativer Ausgleichsrechnung bestimmt, gewichtet mit dem gemessenen Kanalwert, weil der Logarithmus das Rauschen dunkler Kanäle vergrössert. Die acht vorhergesagten Kanalwerte gehen durch die Matrix der Sensorkalibrierung nach CIELAB.
+
+Das Modell hat zwei Terme, und die Anpassung entscheidet, welcher gilt (`model.behaviour`):
+
+| `behaviour` | Absorbanz hängt ab von | Wasser |
+|---|---|---|
+| `shares` | den Anteilen der Flüssigkeiten | hellt auf |
+| `path` | der Menge jeder Flüssigkeit im Lichtweg (Koeffizient je 100 ml) | hellt nicht auf |
+| `both` | der Summe beider Terme | teilweise |
+
+Die Wahl fällt durch Kreuzvalidierung: Jeder Kandidat wird ohne einen Fünftel der Punkte angepasst und an genau diesen geprüft. `both` gewinnt nur, wenn es deutlich besser ist als der bessere einzelne Term. Sind alle Becher gleich voll, lassen sich die Verhalten nicht unterscheiden; dann gilt `shares`, wie es das Pflichtenheft annimmt. Die Datenerfassung muss deshalb verschieden volle Becher und Zugaben von reinem Wasser enthalten (siehe `collection_plan`).
+
+`AbsorptionModel.fit(points, calibration=None)`: Mit `calibration` (der Sensorkalibrierung, mit der die Punkte gemessen wurden) wird deren Matrix verwendet. Ohne sie wird die Matrix aus den Punkten selbst zurückgewonnen. Punkte ohne `channels` gehen nicht in die lineare Anpassung ein; sie werden in einem zweiten Schritt genutzt, der die Koeffizienten an die gemessenen Farben angleicht. Nach einer neuen Sensorkalibrierung sind alte Datenpunkte und das Modell nicht mehr gültig (Q02).
+
+**Neuronales Netz** (`klex.color.neural.NeuralModel`). Eine verdeckte Schicht (`model.mlp_hidden_units`, Standard 12, tanh) vom Becherinhalt (Anteile und Mengen) auf die drei CIELAB-Werte, trainiert mit `MLPRegressor` von scikit-learn, Gewichtsdämpfung `model.mlp_alpha`. Fünf Netze mit verschiedenen Startwerten werden gemittelt. Ein nicht trainiertes Netz wirft bei `predict` `ValueError`.
+
+### Training, Vergleich und Auswahl (`klex.color.training`, F20, F24, T06)
+
+```
+uv run python -m klex.color.training                    # Datenpunkte und Durchgänge beendeter Vorgänge
+uv run python -m klex.color.training --nur-datenpunkte  # nur Datenpunkte aus F51
+```
+
+Der Befehl liest die Datenbank, teilt die Punkte in Training und Prüfung, passt beide Varianten an, speichert die bessere als `data/models/mischmodell.json` und schreibt den Vergleich für das Testprotokoll nach `data/exports/modellvergleich.md` (Text) und `modellvergleich.json` (Zahlen).
+
+| Funktion | Bedeutung |
+|---|---|
+| `refit_model(db, settings, include_runs=True, save=True) -> (Comparison, MixingModel)` | dasselbe aus dem Code. **Für S4:** aufrufen, wenn neue Durchgänge ins Modell einfliessen sollen (Risikotabelle 7.3), danach `create_mixing_model` und `create_optimizer` neu aufrufen. Nicht während eines laufenden Vorgangs. Wirft `ValueError` bei zu wenig Punkten (`model.min_data_points`, Standard 10). |
+| `collect_points(db, include_runs=True) -> (points, series)` | alle Datenpunkte (F51) und jeder gemessene Durchgang eines beendeten Vorgangs als Datenpunkt (Becherinhalt `cup_ml`, Farbe `measured`, ohne Kanäle, Serie `run-<id>`) |
+| `compare_models(points, settings, series=None, calibration=None) -> (Comparison, MixingModel)` | Aufteilung, beide Varianten, Auswahl. Das zurückgegebene Modell ist die gewählte Variante, neu angepasst mit allen Punkten. |
+| `split_points(points, series, train_fraction, seed)` | Aufteilung nach `model.train_fraction` und `model.split_seed`. Ab fünf Bechern (Serien) kommen alle Punkte eines Bechers in denselben Teil, weil kumulative Punkte eines Bechers einander ähnlich sind. |
+| `write_report(comparison, directory)` | schreibt die beiden Berichtsdateien |
+| `collection_plan(settings, cups=10, steps=5, seed=0) -> list[list[Volumes]]` | **Für S4:** Rezepte für die Datenerfassung (F51), je Becher eine Liste von Zugaben. Jede Farbe kommt einzeln in Wasser vor, die Becher werden verschieden voll, einzelne Schritte geben nur Wasser zu. Nie mehr als `mixing.max_volume_ml` je Becher. |
+
+`Comparison`: `created_at`, `n_points`, `n_train`, `n_test`, `n_without_channels`, `split` (`"series"` oder `"points"`), `seed`, `variants` (je `name`, `train`, `test` als `FitReport`, `note`), `chosen`, `to_dict()`, `to_markdown()`. Gewählt wird die Variante mit dem kleineren mittleren Delta E auf den Prüfdaten (F24).
+
+`klex.color.training` importiert `klex.api.db` nur innerhalb des Befehls; die Funktionen bekommen die Datenbank als Argument.
 
 ## 6. Optimierer (`klex.color.optimizer`)
 
-Schnittstelle: S1. Umsetzung: S3.
+Schnittstelle: S1. Umsetzung: S3 (`klex.color.recipe.ModelOptimizer`).
 
 ```python
 optimizer = create_optimizer(model, settings)
@@ -299,37 +343,42 @@ recipe = optimizer.first_recipe(target)  # F21, F22, F23
 correction = optimizer.correction(target, cup_ml, measured)  # F43, F44
 ```
 
-`Recipe`:
+Beide Fragen löst `scipy.optimize.minimize` (SLSQP) mit Delta E 2000 zwischen Vorhersage und Ziel als Zielfunktion. Das Problem ist nicht konvex: Zuerst werden `mixing.optimizer_candidates` (2000) feste Zufallsmischungen bewertet, die besten `mixing.optimizer_starts` (6) sind die Startpunkte. Dieselbe Frage ergibt dieselbe Antwort. Eine Flüssigkeit wird entweder weggelassen oder mit mindestens `mixing.min_dose_ml` dosiert. Flüssigkeiten, die fast nichts beitragen, lässt der Optimierer weg (jeder Pumpenlauf hat einen eigenen Fehler).
+
+`Recipe` (Bedeutung von `expected_delta_e` und `reachable` gegenüber S1 geändert, Entscheid des Dirigenten):
 
 | Feld | Bedeutung |
 |---|---|
 | `target` | gewünschte Zielfarbe |
-| `aimed_at` | aufgehellte Zielfarbe, auf die gerechnet wurde (F23) |
+| `aimed_at` | aufgehellte Zielfarbe, auf die die Erstmischung gerechnet wurde (F23) |
 | `volumes_ml` | fünf Mengen in ml, keine negativ, Summe = `mixing.first_mix_ml` (F21, F32) |
 | `predicted` | Vorhersage des Modells für dieses Rezept |
-| `expected_delta_e` | Delta E zwischen `predicted` und `aimed_at`. Das ist die «erwartete Abweichung», die vor dem Start angezeigt und mit der Schwelle verglichen wird (F22). |
-| `delta_e_to_target` | Delta E zwischen `predicted` und `target`. Enthält die gewollte Aufhellung und ist deshalb kein Mass für die Erreichbarkeit. |
+| `expected_delta_e` | **Die «erwartete Abweichung» für die Anzeige vor dem Start (F22):** das kleinste Delta E zur echten Zielfarbe, das das Modell mit irgendeiner Mischung erreicht. Enthält die Aufhellung nicht. |
 | `reachable` | `expected_delta_e <= mixing.unreachable_delta_e`. Bei `False` wird der Vorgang nicht gestartet. |
+| `delta_e_to_target` | Delta E zwischen `predicted` und `target`. Enthält die gewollte Aufhellung: Das ist, was die erste Messung etwa zeigen sollte. |
+| `first_mix_delta_e` | neu: Delta E zwischen `predicted` und `aimed_at`, also wie gut die Erstmischung die aufgehellte Farbe trifft |
 
-Das Rezept wird auch dann geliefert, wenn es nicht erreichbar ist, damit das Dashboard die Abweichung zeigen kann.
+Das Rezept wird auch dann geliefert, wenn die Zielfarbe nicht erreichbar ist, damit das Dashboard die Abweichung zeigen kann. Bei der Standardaufhellung (L + 5) liegt die Erstmischung im Simulator meist schon unter dem Grenzwert von Delta E 5.
 
-`correction(target, cup_ml, measured=None)`: `cup_ml` ist der bisher dosierte Becherinhalt, `measured` die letzte Messung davon (damit der Optimierer die Lücke zwischen Modell und Wirklichkeit berücksichtigen kann).
+`correction(target, cup_ml, measured=None)`: `cup_ml` ist der bisher dosierte Becherinhalt, `measured` die letzte Messung davon. Die Lücke zwischen Vorhersage und Messung des aktuellen Bechers wird auf die Vorhersage nach der Zugabe übertragen: Was das Modell für diesen Becher falsch sagt, sagt es auch für denselben Becher mit etwas mehr darin falsch. Ohne `measured` rechnet der Optimierer mit der Vorhersage allein.
 
 `Correction`:
 
 | Feld | Bedeutung |
 |---|---|
-| `additions_ml` | fünf Zugaben in ml, nie negativ; Becherinhalt plus Zugaben überschreitet `mixing.max_volume_ml` nie (F43) |
-| `predicted` | erwartete Farbe nach der Zugabe |
+| `additions_ml` | fünf Zugaben in ml, nie negativ, jede 0 oder mindestens `mixing.min_dose_ml`; Becherinhalt plus Zugaben überschreitet `mixing.max_volume_ml` nie (F43) |
+| `predicted` | erwartete Farbe nach der Zugabe (mit der übertragenen Lücke) |
 | `expected_delta_e` | erwartetes Delta E zur Zielfarbe nach der Zugabe |
 | `current_delta_e` | Delta E zur Zielfarbe vor der Zugabe |
-| `improves` | `False`: Laut Modell bringt keine Zugabe innerhalb der Volumengrenze eine Verbesserung. Dann sind alle Zugaben 0, und der Kreislauf endet mit `EndReason.NO_IMPROVEMENT` (F44). |
+| `improves` | `False`: Keine Zugabe innerhalb der Volumengrenze verbessert das erwartete Delta E um mindestens `mixing.min_improvement_delta_e`. Dann sind alle Zugaben 0, und der Kreislauf endet mit `EndReason.NO_IMPROVEMENT` (F44). |
 
-Platzhalter: Zufallssuche über Kandidaten statt `scipy.optimize`. Für dieselbe Frage liefert er dieselbe Antwort.
+Von zwei gleich guten Zugaben wählt der Optimierer die kleinere: `mixing.volume_penalty_delta_e` (2.0) ist, was das Füllen des ganzen Bechers in Delta E kosten darf. So bleibt Volumen für spätere Durchgänge.
+
+Eigene Annahmen, nicht aus dem Pflichtenheft, alle in `klex/config.py`: `mixing.min_dose_ml`, `mixing.min_improvement_delta_e`, `mixing.optimizer_starts`, `mixing.optimizer_candidates`, `mixing.volume_penalty_delta_e`, `model.split_seed`, `model.min_data_points`, `model.mlp_hidden_units`, `model.mlp_alpha`, `sensor.calibration_ridge`.
 
 ## 7. Sensorkalibrierung (`klex.color.sensor_calibration`)
 
-Schnittstelle: S1. Umsetzung: S3.
+Schnittstelle: S1. Umsetzung: S3 (`klex.color.spectral.SpectralSensorCalibrator`).
 
 ```python
 calibrator = create_sensor_calibrator(settings)
@@ -339,13 +388,15 @@ lab = calibrator.to_lab(reading, calibration)
 
 | Element | Bedeutung |
 |---|---|
-| `calibrate(dark, white, patches) -> SensorCalibration` | `dark`: Messwert mit LED aus. `white`: LED ein, weisser Untergrund. `patches`: Liste von (Messwert, Herstellerwert als `Lab`) je Farbfeld an der Messposition. Jeder Messwert ist bereits ein Mittelwert (F40). |
+| `calibrate(dark, white, patches) -> SensorCalibration` | `dark`: Messwert mit LED aus. `white`: LED ein, weisser Untergrund. `patches`: Liste von (Messwert, Herstellerwert als `Lab`) je Farbfeld an der Messposition. Jeder Messwert ist bereits ein Mittelwert (F40). Weniger als drei Felder oder ein Weisswert, der nicht heller ist als der Dunkelwert, werfen `ValueError`. |
 | `normalise(reading, calibration) -> ndarray` | zehn Werte, 0 für dunkel und 1 für weiss: (roh − dunkel) / (weiss − dunkel) |
-| `to_lab(reading, calibration) -> Lab` | Farbe eines Messwerts |
+| `to_lab(reading, calibration) -> Lab` | Farbe eines Messwerts. Eine Kalibrierung mit anderer `method` wirft `ValueError`. |
 
-`SensorCalibration` ist reine Daten: `method` (welcher Kalibrator sie erzeugt hat), `dark`, `white` (je zehn Rohwerte), `matrix` (Bedeutung legt `method` fest), `n_patches`, `residual_delta_e` (mittleres Delta E auf den Kalibrierfeldern), `to_dict()` / `from_dict()` für die Datenbank.
+`SensorCalibration` ist reine Daten: `method` (`"spectral-xyz-lsq"`), `dark`, `white` (je zehn Rohwerte), `matrix` (3 × 8: normierte Spektralkanäle F1 bis F8 nach XYZ), `n_patches`, `residual_delta_e` (mittleres Delta E 2000 auf den Kalibrierfeldern, der Restfehler für das Dashboard), `to_dict()` / `from_dict()` für die Datenbank.
 
-Platzhalter: eine Matrix von den acht Spektralkanälen nach XYZ per Ausgleichsrechnung, danach Umrechnung nach CIELAB.
+Verfahren: Die acht normierten Spektralkanäle gehen durch eine Matrix nach XYZ und von dort nach CIELAB (D65), also auf dieselbe Skala wie die Kamera, die gegen dieselbe Karte kalibriert wird. Die Matrix entsteht in zwei Stufen: zuerst kleinste Quadrate in XYZ, dann eine Verfeinerung, die den Fehler in CIELAB minimiert (ein XYZ-Fehler gewichtet helle Felder zu stark). Beide Stufen ziehen die Matrix leicht zu der eines idealen Sensors (`sensor.calibration_ridge`). Das hält die Matrix ruhig, macht die Kalibrierung auch mit wenigen Feldern möglich und hilft bei Flüssigkeiten, deren Spektren anders aussehen als die der Kartenfelder. Die Kanäle Clear und NIR werden normiert, aber nicht für die Farbe verwendet.
+
+Alte Kalibrierungen des Platzhalters (`method == "placeholder-spectral-xyz"`) sind nicht mehr lesbar; der Sensor muss neu kalibriert werden.
 
 ## 8. Bildverarbeitung (`klex.vision`)
 
