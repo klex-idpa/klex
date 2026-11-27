@@ -39,14 +39,18 @@ Die Pins unten sind die Standardwerte der Software (`settings.wiring`). Wird and
 | | BL | GPIO 18 | 12 |
 | Not-Aus, Meldekontakt (Öffner) | Kontakt 1 | GPIO 27 | 13 |
 | | Kontakt 2 | GND | 14 |
-| Rührer, Schaltsignal | Gate des MOSFET oder Relaiseingang | GPIO 17 | 11 |
+| Rührer, Schaltsignal | Eingang des Relaismoduls (oder Gate eines MOSFET) | GPIO 17 | 11 |
 | Kamera | Flachbandkabel | Anschluss CAM/DISP 0 oder 1 | |
 
 Hinweise:
 
 - **Not-Aus.** Der Meldekontakt muss ein **Öffner** sein: im Normalzustand geschlossen nach GND, gedrückt offen. Nur so liest sich auch ein abgerissenes Kabel als «gedrückt». Der zweite Pol des Tasters trennt die 5 V von Pumpen und Rührplatte (F60).
-- **Rührer.** Der Pi schaltet nur ein Signal mit 3,3 V. Dazwischen gehört ein MOSFET-Modul oder Relais, das die Rührplatte schaltet, mit einem Pull-down-Widerstand am Eingang, damit der Rührer beim Einschalten des Pi aus bleibt. Die Versorgung der Rührplatte läuft über den Not-Aus.
+- **Rührer (noch zu bestätigen, das Bauteil ist noch nicht da).** Vorgesehen ist ein gekaufter Magnetrührer für 5 V (etwa 1 A) mit Drehknopf für die Drehzahl. Er wird aus der 5-V-Versorgung der Pumpen gespeist, **hinter** dem Not-Aus, und von einem Relaismodul geschaltet. Der Pi gibt nur das Schaltsignal mit 3,3 V: ein mit HIGH (`wiring.stirrer_active_high = true`, Standard). Am Eingang des Relaismoduls gehört ein Pull-down-Widerstand, damit der Rührer beim Einschalten des Pi aus bleibt. Vor dem Kauf oder Einbau prüfen:
+  - Schaltet das Relaismodul mit 3,3 V am Eingang sicher **ein mit HIGH**, und fällt es bei LOW ab? Viele günstige Relaisplatinen schalten mit LOW ein. Die sind hier falsch: Solange der Pi hochfährt, ist der Pin noch nicht gesetzt, und der Rührer würde laufen.
+  - Läuft der Rührer **von selbst mit derselben Drehzahl wieder an**, wenn die 5 V zurückkommen? Die Software schaltet ihn nur über die Versorgung ein und aus. Ein Rührer, der nach dem Einschalten einen Tastendruck braucht, ist nicht brauchbar.
+  - Der Drehknopf wird einmal eingestellt und nach der Kalibrierung nicht mehr angefasst (`docs/kalibrierung.md`, Abschnitt 0).
 - **Kamera.** Der Pi 5 hat den schmalen 22-poligen Anschluss. Das Camera Module 3 braucht dafür das Kabel «Raspberry Pi 5 Camera Cable» (22 auf 15 Pole).
+- **Beleuchtung der Fotobox.** Die Software schaltet und prüft sie nicht. Sie muss mit der Versorgung des Geräts an sein und immer gleich hell bleiben: Die Kamerakalibrierung gilt nur für dieses Licht (Q02). Ein Licht, das aus ist, zeigt sich nur als dunkles Bild, nicht als Störung.
 - **Display.** Das genaue Modul ist noch nicht bekannt. Angenommen ist ein ST7789 mit 240 x 240 Bildpunkten.
 
 ## 3. Software installieren
@@ -89,7 +93,7 @@ Alle Befehle im Ordner `klex` ausführen. Jedes Skript sagt, was zu sehen sein s
 | 2 | `python3 tools/pumpentest.py forward 3` | eine Pumpe, Signal | Pumpe läuft 3 s und stoppt (Details: `docs/pumpentest.md`) |
 | 3 | `.venv/bin/python tools/pumpenbanktest.py` | alle fünf Pumpen über den Treiber | jede Pumpe läuft 2 s allein, danach steht alles |
 | 4 | `.venv/bin/python tools/notaustest.py` | Not-Aus-Eingang | jeder Druck erscheint als «GEDRÜCKT», Kabel abziehen ebenfalls |
-| 5 | `.venv/bin/python tools/ruehrertest.py` | Rührer | dreht 5 s, steht danach |
+| 5 | `.venv/bin/python tools/ruehrertest.py` | Rührer | dreht 5 s, steht danach. Mit `--seconds 10 --repeat 3` dreimal: Er muss jedes Mal von selbst mit derselben Drehzahl anlaufen. Anlauf- und Auslaufzeit stoppen und notieren (für `stirring.stir_time_s` und `settle_time_s`) |
 | 6 | `.venv/bin/python tools/sensortest.py` | Farbsensor | zehn Messungen, Streuung klein, hellster Kanal zwischen 10 und 90 % |
 | 7 | `.venv/bin/python tools/kameratest.py` | Kamera | Bild gespeichert, keine «ABWEICHUNG», Bild scharf und farbrichtig |
 | 8 | `.venv/bin/python tools/displaytest.py` | Display | Balken Rot, Grün, Blau, Weiss von links, danach alle Zustände lesbar |
@@ -119,6 +123,8 @@ Das Skript fragt nach dem WLAN-Passwort (mindestens 8 Zeichen). Danach:
 - Adresse des Geräts: `10.42.0.1`
 - Am Laptop mit `kleX` verbinden und im Browser `http://10.42.0.1` öffnen. Der Dienst `klex` lauscht auf Port 80, eine Portangabe ist nicht nötig. (Von Hand gestartet, mit `python -m klex.api`, lauscht die Software auf Port 8000: `http://10.42.0.1:8000`.)
 
+Name und Adresse lassen sich vor dem Aufruf ändern: `KLEX_WLAN_SSID=... KLEX_WLAN_ADDRESS=10.42.0.1/24 ./deploy/wlan-ap.sh`.
+
 Zurück ins normale WLAN, zum Beispiel für ein Update: `sudo nmcli connection delete klex-ap`, danach `sudo nmcli --ask dev wifi connect <Name>`.
 
 ## 6. Einstellungen anpassen
@@ -142,6 +148,8 @@ Nach einer Änderung: `sudo systemctl restart klex`. Ein Tippfehler im Namen ein
 
 Die Kalibrierungen bauen aufeinander auf. Alle laufen geführt im Dashboard, Ansicht **Kalibrierung** (F53). Vorher muss das Gerät fertig zusammengebaut sein: Kamera, Beleuchtung und Sensor dürfen danach nicht mehr verschoben werden (Q02), sonst von vorn.
 
+Diese Tabelle ist die Übersicht. **Jeden Schritt einzeln, mit Mengen, erwarteten Werten und Fehlersuche, beschreibt `docs/kalibrierung.md`.**
+
 | Schritt | Was | Wozu | Voraussetzung |
 |---|---|---|---|
 | 1 | **Pumpen**, jeder Kanal einzeln, mit der echten Flüssigkeit | Fördermenge in ml/s und Nachlauf (F31) | Schläuche gefüllt, Messzylinder oder Waage |
@@ -150,14 +158,37 @@ Die Kalibrierungen bauen aufeinander auf. Alle laufen geführt im Dashboard, Ans
 | 4 | **Datenerfassung** (Ansicht Betriebsarten) | Datenpunkte für das Mischmodell (F51, F20) | Schritte 1 und 3 |
 | 5 | **Mischmodell** erstellen und prüfen | Rezepte berechnen (F20, T06) | genügend Datenpunkte |
 | 6 | **Selbsttest** | Gesamtprüfung (F52) | Schritte 1 bis 5 |
+| 7 | **Tests protokollieren** (`.venv/bin/python -m klex.protokoll`, Abschnitt «Testprotokoll» unten) | Einträge fürs Testprotokoll (Kapitel 8) | Schritte 1 bis 5 |
 
-Vor Schritt 1 lohnt sich ein Blick auf die Werte aus `sensortest.py` und `kameratest.py`: Sind Verstärkung, Belichtung und Fokus noch nicht passend, zuerst in `data/klex.toml` einstellen. Jede spätere Änderung daran macht die Kalibrierungen 2 und 3 ungültig.
+Vor Schritt 1 lohnt sich ein Blick auf die Werte aus `sensortest.py` und `kameratest.py`: Sind Verstärkung, Belichtung und Fokus noch nicht passend, zuerst in `data/klex.toml` einstellen. Jede spätere Änderung daran macht die Kalibrierungen 2 und 3 ungültig. Dasselbe gilt für die Rühr- und Beruhigungszeit (`stirring.stir_time_s`, `settle_time_s`): aus den gemessenen Anlauf- und Auslaufzeiten des Rührers setzen, bevor Datenpunkte erfasst werden.
+
+Ohne Kalibrierung bietet das Dashboard die betroffenen Funktionen nicht an: Erfassen braucht die Kamerakalibrierung, Mischen, Datenerfassung und Selbsttest brauchen die Sensorkalibrierung. Ohne Pumpenkalibrierung rechnet die Software mit 1,0 ml/s; das reicht zum Ausprobieren, nicht zum Mischen. Ohne Modell aus eigenen Datenpunkten rechnet sie mit geschätzten Koeffizienten; die Rezepte sind dann unbrauchbar.
 
 Die Herstellerwerte der Referenzkarte gehören als `data/referenzkarte.json` auf den Pi. Ohne diese Datei rechnet die Software mit Nennwerten.
 
+## Testprotokoll (Kapitel 8)
+
+Das Protokollprogramm führt die Tests mit Softwareteil am Gerät durch und schreibt die Einträge nach `data/protokoll/testprotokoll.md`. Es braucht die Hardware für sich allein:
+
+```bash
+sudo systemctl stop klex
+.venv/bin/python -m klex.protokoll liste              # was es gibt
+.venv/bin/python -m klex.protokoll T03 --wer "Name"   # ein Test
+.venv/bin/python -m klex.protokoll alle --wer "Name"  # alle, etwa zwei Stunden
+sudo systemctl start klex
+```
+
+Das Programm sagt bei jedem Schritt, was zu tun ist, und wartet. `Ctrl-C` bricht ab; Pumpen und Rührer werden dabei ausgeschaltet. Fehlt eine Kalibrierung, trägt es den Test als «nicht durchgeführt» ein. Die leeren Formulare für T01, T10, T16, T18, T19 und T20 stehen in `docs/testformulare.md`.
+
+Die Befehle beginnen am Pi mit `.venv/bin/python`, wie die Skripte in `tools/`. Nicht `uv run` verwenden: Der Pi hat im Betrieb kein Internet, und `uv run` würde die Python-Umgebung neu aufbauen wollen.
+
+Für T13 und den Schritt «dashboard» von T12 liefert das Protokollprogramm das Dashboard selbst aus, weil der Dienst angehalten ist: Adresse `http://10.42.0.1:8000` (Port 8000, nicht 80). Das Programm nennt die Adresse.
+
+Der Ordner `data/protokoll/` ist **nicht** Teil der täglichen Sicherung. Nach jeder Testsitzung auf den Laptop holen: `scp -r <Benutzer>@10.42.0.1:klex/data/protokoll ./`.
+
 ## Datensicherung (Q05)
 
-Der Pi sichert täglich (und zehn Minuten nach jedem Einschalten) Kalibrierungen, Modelle, Protokolle, Einstellungen und die Meldungen des Diensts in ein Archiv unter `~/klex-backup/`. Die letzten 30 Archive bleiben erhalten.
+Der Pi sichert täglich (und zehn Minuten nach jedem Einschalten) die Datenbank (Kalibrierungen, Datenpunkte, Vorgänge, Ereignisse), die Modelle, die Berichte unter `exports/`, die Einstellungen und die Meldungen des Diensts in ein Archiv unter `~/klex-backup/`. Die letzten 30 Archive bleiben erhalten.
 
 | Aufgabe | Befehl |
 |---|---|
@@ -179,14 +210,22 @@ Zurückspielen: Dienst anhalten, das Archiv entpacken, den Inhalt nach `data/` k
 | Neu starten | `sudo systemctl restart klex` |
 | Software aktualisieren (mit Internet) | `git pull && ./deploy/install.sh && sudo systemctl restart klex` |
 
-| Anzeige | Ursache und Abhilfe |
+Dashboard und Statusdisplay zeigen eine Störung auf Deutsch («Störung Farbsensor: keine Antwort»). Die technische Meldung steht im Ereignisprotokoll und in `journalctl -u klex`, auf Englisch, in der Form `Komponente: Art (Einzelheit)`.
+
+| Anzeige (Dashboard) | Technische Meldung | Ursache und Abhilfe |
+|---|---|---|
+| Störung Pumpen: keine Antwort | `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `i2cdetect -y 1` |
+| Störung Farbsensor: keine Antwort | `sensor: missing` | AS7341 antwortet nicht: Kabel, Adresse 0x39 |
+| Störung Farbsensor: fehlerhafte Antwort | `sensor: io (AS7341 saturated ...)` | zu hell: `sensor.gain` oder `sensor.led_current_ma` senken |
+| Störung Kamera: keine Antwort | `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` (falls installiert) zeigt, ob das System die Kamera sieht |
+| Störung Kamera: fehlerhafte Antwort | `camera: io (camera does not hold the fixed settings ...)` | die Kamera übernimmt einen festen Wert nicht: `tools/kameratest.py` zeigt, welchen |
+| Störung Not-Aus-Eingang, oder dauernd «Not-Aus betätigt» | `estop: ...` | Meldekontakt offen: Taster entriegeln, Kabel und Öffner prüfen |
+| Störung: Verbindung zum Dashboard verloren | | Laptop hat das WLAN `kleX` verlassen oder der Browser wurde während eines Ablaufs geschlossen: neu verbinden, quittieren |
+
+Nach dem Beheben einer Störung im Dashboard **quittieren**: Erst dann nimmt die Software die Komponente wieder in Betrieb.
+
+| Beobachtung | Ursache und Abhilfe |
 |---|---|
-| Störung `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `i2cdetect -y 1` |
-| Störung `sensor: missing` | AS7341 antwortet nicht: Kabel, Adresse 0x39 |
-| Störung `sensor: io ... saturated` | zu hell: `sensor.gain` oder `sensor.led_current_ma` senken |
-| Störung `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` (falls installiert) zeigt, ob das System die Kamera sieht |
-| Störung `camera: io ... does not hold the fixed settings` | die Kamera übernimmt einen festen Wert nicht: `tools/kameratest.py` zeigt, welchen |
-| Störung `estop` oder dauernd «Not-Aus» | Meldekontakt offen: Taster entriegeln, Kabel und Öffner prüfen |
 | Display dunkel, keine Störung | das Display kann sich nicht melden: Kabel, `display_spi_mode`, `tools/displaytest.py` |
 | Pumpe kriecht nach dem Lauf | `wiring.pump_stop_trim_us` für diesen Kanal, oder `pump_stop_hold_s = 0` |
 | Pumpe fördert rückwärts | `wiring.pump_run_pulse_us` für diesen Kanal auf 2500 |
@@ -205,7 +244,9 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 
 **Rührer**
 
-- [ ] Wie die Rührplatte geschaltet wird, ist im Pflichtenheft offen. Vorgesehen ist ein Schaltausgang (GPIO 17 oder PCA9685-Ausgang) für MOSFET oder Relais. Bauteil und Polung (`stirrer_active_high`) festlegen.
+- [ ] Wie die Rührplatte geschaltet wird, ist im Pflichtenheft offen. Vorgesehen ist ein Magnetrührer für 5 V mit Drehknopf, geschaltet von einem Relaismodul an GPIO 17 (ein mit HIGH). Bauteil und Polung (`stirrer_active_high`) bestätigen.
+- [ ] Der Rührer läuft von selbst mit derselben Drehzahl wieder an, wenn die 5 V zurückkommen. (`ruehrertest.py --seconds 10 --repeat 3`)
+- [ ] Anlauf- und Auslaufzeit gemessen, `stirring.stir_time_s` und `settle_time_s` danach gesetzt.
 - [ ] Der Rührer bleibt beim Einschalten und Hochfahren des Pi aus.
 
 **Not-Aus**
@@ -235,5 +276,7 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 - [ ] `./deploy/install.sh` läuft auf dem frischen System durch; `raspi-config nonint do_i2c 0` und `do_spi 0` schalten die Busse ein.
 - [ ] Die Python-Umgebung mit Systempaketen funktioniert: picamera2 aus apt arbeitet mit dem numpy aus der Umgebung zusammen.
 - [ ] `./deploy/wlan-ap.sh`: Das WLAN `kleX` erscheint, der Laptop erhält eine Adresse, das Dashboard ist unter `http://10.42.0.1` (Port 80) erreichbar, auch nach einem Neustart (T13).
+- [ ] Der Dienst darf Port 80 öffnen. Sonst gilt als Ausweg `http://10.42.0.1:8000`: in `/etc/systemd/system/klex.service` die Zeile `Environment=KLEX_PORT=80` entfernen, `sudo systemctl daemon-reload`, `sudo systemctl restart klex`.
 - [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04).
+- [ ] Die Beleuchtung der Fotobox ist mit der Versorgung an und bleibt gleich hell.
 - [ ] Die Sicherung läuft: Nach zehn Minuten liegt ein Archiv in `~/klex-backup/`.

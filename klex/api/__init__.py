@@ -1,1 +1,1 @@
-"""Web server, dashboard (session S5) and database access."""
+"""Web server, dashboard and database access."""

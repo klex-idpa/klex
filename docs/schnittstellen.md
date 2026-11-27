@@ -1,30 +1,38 @@
 # Schnittstellen kleX
 
-Stand: Session S1. Diese Schnittstellen sind mit dem Merge von `s1-fundament` eingefroren. Wer eine Änderung braucht, meldet sie dem Dirigenten (Session `klex`) und ändert nichts selbst.
+Stand: nach den Sessions S1 bis S4, S6 und S7. Die Schnittstellen sind eingefroren. Wer eine Änderung braucht, meldet sie dem Dirigenten (Session `klex`) und ändert nichts selbst.
 
-Massgebend ist der Code. Dieses Dokument reicht aus, um mit S2, S3, S4, S5 und S6 zu beginnen, ohne den Code von S1 zu lesen.
+Massgebend ist der Code. Dieses Dokument beschreibt, was ein Modul vom anderen benutzen darf. Eine Beschreibung für Leser ausserhalb der Entwicklung steht im README.
 
 ## 1. Überblick
 
 ### Module und Besitz
 
-| Paket | Inhalt | Besitzer |
+| Paket | Inhalt | Gebaut von |
 |---|---|---|
-| `klex/config.py` | alle Einstellungen | S1 (jede Session ergänzt nur ihre eigene Gruppe) |
+| `klex/config.py` | alle Einstellungen | S1; jede Session hat nur ihre eigene Gruppe ergänzt |
 | `klex/hal/interfaces.py`, `factory.py`, `clock.py`, `pump_calibration.py` | Hardware-Schnittstellen | S1, eingefroren |
 | `klex/hal/sim/` | simuliertes Gerät | S1 |
 | `klex/hal/real/` | echte Treiber | S6 |
 | `klex/color/lab.py`, `mix.py`, `reference.py` | Farbmathematik, Volumen, Referenzkarte | S1, eingefroren |
 | `klex/color/model.py`, `optimizer.py`, `sensor_calibration.py` | Schnittstellen und Fabrikfunktionen | S1 (Typen), S3 (Fabrikfunktionen, `predict_volumes`, geänderte Bedeutung von `Recipe`) |
 | `klex/color/absorption.py`, `neural.py`, `training.py`, `recipe.py`, `spectral.py` | Mischmodelle, Training und Vergleich, Optimierer, Sensorkalibrierung | S3 |
-| `klex/vision/api.py` | Schnittstelle Bildverarbeitung | S1 (Typen eingefroren), S2 ersetzt den Rumpf von `create_vision` |
-| `klex/vision/placeholder.py` | Platzhalter Bildverarbeitung | S1, wird von S2 abgelöst |
+| `klex/vision/api.py` | Schnittstelle Bildverarbeitung | S1 (Typen eingefroren), S2 (`create_vision`) |
+| `klex/vision/capture.py`, `calibration.py`, `dominant.py`, `pipeline.py`, `repeatability.py` | Aufnahmeeinstellungen, Kamerakalibrierung, dominante Farben, Wiederholbarkeit | S2 |
 | `klex/control/state.py` | Zustandsnamen, Endgründe | S1, eingefroren |
 | `klex/control/` (Rest) | Zustandsautomat, Abläufe | S4 |
 | `klex/api/db.py` | Datenbank | S1, eingefroren |
 | `klex/api/` (Rest) | Webserver, Dashboard, CSV-Export | S5 |
+| `klex/protokoll/` | Testprotokoll (Kapitel 8) | S7 |
+| `tools/`, `deploy/` | Inbetriebnahme je Komponente, Installation, Dienst, WLAN, Sicherung | S0 (`pumpentest.py`), S6 |
 
-Abhängigkeiten laufen nur in eine Richtung: `api` nutzt `control`, `control` nutzt `color`, `vision` und `hal`. `klex/hal/interfaces.py` importiert nichts aus den anderen Modulen. Nur `klex/hal/real/` darf Hardware-Bibliotheken importieren.
+Abhängigkeiten laufen nur in eine Richtung: `api` (Webserver) nutzt `control`, `control` nutzt `color`, `vision` und `hal`; `protokoll` nutzt `control` und die Module darunter. Nur `klex/hal/real/` darf Hardware-Bibliotheken importieren. Genauer, so wie es im Code steht:
+
+- `klex/hal/interfaces.py` und `klex/hal/pump_calibration.py` importieren nur `klex.config`.
+- `klex.color` importiert aus `klex.hal` nur die Datentypen der Schnittstelle (`SensorReading`, Wellenlängen der Kanäle).
+- `klex/hal/sim/` importiert `klex.color` (die simulierte Welt rechnet in Farben), `klex/hal/sim/bench.py` zusätzlich die Typen aus `klex/vision/api.py`.
+- `klex/hal/real/camera.py` importiert `klex.vision.capture`: Dort stehen die festen Aufnahmeeinstellungen (F10), die der Treiber setzt und prüft. `capture.py` selbst importiert nur `klex.config`.
+- Die Datenbank `klex/api/db.py` ist die unterste Datei von `klex.api`: Sie importiert nur `klex.color` und wird von `klex.control` und `klex.protokoll` benutzt. `klex/color/training.py` bekommt die Datenbank als Argument und importiert sie nur im Befehl `python -m klex.color.training`.
 
 ### Einheiten und Konventionen
 
@@ -43,7 +51,7 @@ Abhängigkeiten laufen nur in eine Richtung: `api` nutzt `control`, `control` nu
 
 **Volumen im Becher und Rezepte** sind ein Tupel aus fünf `float` in ml (`klex.color.Volumes`). Hilfsfunktionen in `klex.color`: `as_volumes(werte)` prüft und wandelt um, `fractions_of(volumen)` ergibt die Anteile mit Summe 1, `add_volumes(a, b)`, `total_ml(volumen)`.
 
-**Einstellungen.** `klex.config.load_settings()` liefert ein unveränderliches `Settings`-Objekt mit den Gruppen `channels`, `mixing`, `dosing`, `stirring`, `sensor`, `camera`, `vision`, `model`, `selftest`, `wiring`, `paths`. Jeder als «vorläufig» markierte Wert des Pflichtenhefts steht dort und nirgends sonst. Für Tests: `Settings()` (Standardwerte) und `settings.with_overrides({"mixing": {"max_rounds": 3}})`.
+**Einstellungen.** `klex.config.load_settings()` liefert ein unveränderliches `Settings`-Objekt mit den Gruppen `channels`, `mixing`, `dosing`, `stirring`, `sensor`, `camera`, `vision`, `model`, `selftest`, `control`, `api`, `protokoll`, `wiring`, `paths`. `control` beschreibt Abschnitt 12, `wiring` Abschnitt 2, `api` Abschnitt 13, `protokoll` Abschnitt 14. Jeder als «vorläufig» markierte Wert des Pflichtenhefts steht dort und nirgends sonst. Für Tests: `Settings()` (Standardwerte) und `settings.with_overrides({"mixing": {"max_rounds": 3}})`.
 
 | Wichtige Werte | Standard | Anforderung |
 |---|---|---|
@@ -63,15 +71,19 @@ Abhängigkeiten laufen nur in eine Richtung: `api` nutzt `control`, `control` nu
 | `stirring.stir_time_s` / `settle_time_s` | 10 s / 3 s | F33 |
 | `sensor.readings_per_measurement` | 10 | F40 |
 | `sensor.timeout_s` / `camera.timeout_s` | 2 s / 3 s | F63 |
+| `sensor.repeat_delta_e` | 2.0 | T05 |
+| `camera.repeat_delta_e` | 3.0 | F14, T04 |
+| `stirring.extra_stir_time_s` / `extra_stir_delta_e` | 10 s / 1.0 | T09 |
+| `model.repeat_mix_delta_e` | 3.0 | T17 |
 | `vision.min_colours` / `max_colours` | 3 / 5 | F12 |
 | `model.train_fraction` | 0.8 | F20 |
 | `selftest.targets_per_run` | 3 | F52 |
 
-Pfade (`settings.paths`): `data_dir` (Standard `data/`, über `KLEX_DATA_DIR` änderbar), daraus `database`, `models_dir`, `exports_dir`, `reference_card`, `config_file`.
+Pfade (`settings.paths`): `data_dir` (Standard `data/`, über `KLEX_DATA_DIR` änderbar), daraus `database`, `models_dir`, `exports_dir`, `reference_card`, `config_file`. Das Testprotokoll liegt in `data_dir / "protokoll"`.
 
 ## 2. Hardware-Abstraktion (`klex.hal`)
 
-Besitzer der Schnittstellen: S1. Simulation: S1. Echte Treiber: S6.
+Schnittstellen und Simulation: S1. Echte Treiber: S6.
 
 ### Gerät erzeugen
 
@@ -276,9 +288,9 @@ Bei genau `mixing.first_mix_ml` im Becher zeigen beide Modi dieselbe Farbe. Ausw
 | `hw.world.pump_flowing()`, `stirrer_turning()` | was physisch gerade läuft |
 | `hw.display.current`, `hw.display.history` | was das Display zeigt und gezeigt hat |
 
-`klex.hal.sim.bench` enthält Abkürzungen für Tests: `calibrate_pumps(hw)`, `calibrate_sensor(hw, calibrator, card)`, `calibrate_camera(hw, vision, card)`, `dose(hw, calibration, volumes)`, `stir_and_settle(hw)`, `measure(hw)`, `measure_lab(hw, calibrator, calibration)`. Das sind keine Produktabläufe; die baut S4.
+`klex.hal.sim.bench` enthält Abkürzungen für Tests: `calibrate_pumps(hw)`, `calibrate_sensor(hw, calibrator, card)`, `calibrate_camera(hw, vision, card)`, `dose(hw, calibration, volumes)`, `stir_and_settle(hw)`, `measure(hw)`, `measure_lab(hw, calibrator, calibration)`. Das sind keine Produktabläufe; die stehen in `klex.control` (Abschnitt 12).
 
-Vorführung: `uv run python -m klex.hal.sim.demo`.
+Vorführung der Hardware-Abstraktion allein: `uv run python -m klex.hal.sim.demo`. Vorführung des ganzen Geräts mit Steuerung: `uv run python -m klex.control.demo`.
 
 ## 4. Farbmathematik (`klex.color`)
 
@@ -436,7 +448,7 @@ Alte Kalibrierungen des Platzhalters (`method == "placeholder-spectral-xyz"`) si
 
 ## 8. Bildverarbeitung (`klex.vision`)
 
-Schnittstelle: S1. Umsetzung: S2 (Stand: Session S2b, Kalibrierung aus Einzelfeldern).
+Schnittstelle: S1. Umsetzung: S2.
 
 ```python
 vision = create_vision(settings)
@@ -679,7 +691,7 @@ Unbekannter Vorgang oder doppelte Durchgangsnummer werfen `DatabaseError`.
 
 ## 11. Ein Durchgang im Zusammenhang
 
-So greifen die Schnittstellen in einem Mischvorgang ineinander. Das ist eine Lesehilfe, kein fertiger Ablauf: Zustände, Grenzen und Fehlerbehandlung baut S4.
+So greifen die Schnittstellen in einem Mischvorgang ineinander. Das ist eine Lesehilfe, nicht der Ablauf des Produkts: Der steht mit Zuständen, Grenzen und Fehlerbehandlung in `klex/control/mixing.py` (Abschnitt 12).
 
 ```python
 recipe = optimizer.first_recipe(target)
@@ -716,7 +728,7 @@ for number in range(1, settings.mixing.max_rounds + 1):
 
 ## 12. Steuerung (`klex.control`)
 
-Besitzer: S4. Nutzer: S5 (Webserver und Dashboard). Dieser Abschnitt ist der Vertrag für S5.
+Gebaut von S4. Nutzer: S5 (Webserver und Dashboard) und S7 (Testprotokoll). Dieser Abschnitt ist der Vertrag für beide.
 
 ```python
 from klex.api.db import Database
@@ -1053,3 +1065,53 @@ Vier Ansichten (`#/mischen`, `#/betriebsarten`, `#/kalibrierung`, `#/protokoll`)
 Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
 
 Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken und entriegeln, Gegenstand oder Referenzkarte in die Fotobox legen, ein Farbfeld unter den Sensor halten, einen leeren Becher einsetzen, eine Komponente ausfallen lassen. Es wirkt nur auf die virtuelle Welt (`hw.world`), nie auf die Hardware-Schnittstellen. Der «Helfer» (Standard: ein) erledigt die Handgriffe, die ein Befehl voraussetzt, unmittelbar bevor der Befehl an die Steuerung geht (frischer Becher vor `start_mix`, Karte vor `capture_camera_calibration`, das verlangte Farbfeld vor `measure_sensor_step`). In der Pumpenkalibrierung zeigt das Dashboard, was wirklich im Messbecher ist, damit man den Wert eintragen kann.
+
+## 14. Testprotokoll (`klex.protokoll`)
+
+Gebaut von S7. Führt die Tests aus Kapitel 8 mit Softwareteil durch und schreibt pro Lauf einen Protokolleintrag. Benutzt nur die Befehle des `Controller` (Abschnitt 12), `klex.vision.repeatability` (T04), `klex.color.training` (T06), und für die Tests mit Dashboard die Anwendung und den Export aus `klex.api` (Abschnitt 13). Kein anderes Modul hängt von diesem Paket ab.
+
+```
+uv run python -m klex.protokoll liste
+uv run python -m klex.protokoll T03 --wer "Name"
+uv run python -m klex.protokoll alle [--optik shares|path]
+uv run python -m klex.protokoll T12 --schritt sensor   # oder kamera, dashboard
+uv run python -m klex.protokoll T01            # leeres Formular
+uv run python -m klex.protokoll formulare
+```
+
+Rückgabewert 0, wenn jeder durchgeführte Test bestanden ist, sonst 1; 2 bei einem unbekannten Test oder Schritt. Ausgabe nach `<Datenordner>/protokoll/` (mit `--ausgabe` an einen anderen Ort): `testprotokoll.md` (Einträge angehängt, zum Übernehmen ins Testprotokoll), `testprotokoll.jsonl` (ein JSON-Objekt je Eintrag), `protokoll.log` (Meldungen der Steuerung).
+
+| Element | Bedeutung |
+|---|---|
+| `CHECKS` | die Tests mit Softwareteil: T02 bis T09, T11 bis T15, T17. Je `Check(id, title, requirements, run, steps)` |
+| `FORMS` | leere Formulare für T01, T10, T16, T18, T19, T20 (`Form.to_markdown()`); alle zusammen stehen in `docs/testformulare.md` |
+| `open_bench(settings, person, optics=None, workdir=None)` | Kontextmanager: das Gerät für einen Protokolllauf, gestartet und im Leerlauf (`Bench`) |
+| `run_check(bench, check, writer=None) -> Entry` | führt einen Test durch, bringt das Gerät zurück in den Leerlauf, hängt den Eintrag an |
+| `Entry` | `test`, `title`, `requirements`, `started_at`, `software` (Git-Commit), `operator`, `device`, `tables` (Messwerte), `facts`, `criteria` (je `text`, `passed`, `limit`, `setting`), `notes`, `result`, `duration_s`; `to_markdown()`, `to_dict()` |
+| `Result` | `bestanden`, `nicht bestanden`, `nicht durchgeführt` (Voraussetzung fehlt), `von Hand auszufüllen` (Formular) |
+| `Person` | die Person am Gerät: `do` (etwas tun, dann bestätigen), `now` (jetzt etwas tun, ohne Bestätigung), `read` (Zahl ablesen), `see` (Ja-Nein-Frage). `ConsolePerson` fragt auf der Konsole, `SimPerson` lässt den Simulator handeln und antworten |
+
+**Echtes Gerät.** Aufruf am Pi mit `.venv/bin/python -m klex.protokoll ...` (nicht `uv run`). Das Programm benutzt die Datenbank und die Kalibrierungen des Geräts. Der Dienst `klex` muss angehalten sein. Fehlt eine Kalibrierung oder das Modell, wird der Test als «nicht durchgeführt» eingetragen. Datenpunkte, die ein Test erzeugt (T05, T09, T15, T17 über die Datenerfassung, T07, T08, T11, T12, T14 als Durchgänge), bleiben in der Datenbank; ihre Serie beginnt mit der Test-ID oder `run-`.
+
+**Simulator.** Jeder Aufruf baut ein frisches simuliertes Gerät in einem temporären Ordner, kalibriert es über die geführten Abläufe, erfasst 50 Datenpunkte nach dem Erfassungsplan und erstellt das Modell (`klex.protokoll.prepare`). Die Datenbank eines echten Geräts wird nie berührt. `--optik` oder `KLEX_SIM_OPTICS` wählt die Optik des Bechers.
+
+**Tests mit Dashboard (T13, Schritt `dashboard` von T12).** `klex.protokoll.web.Dashboard` startet die Anwendung aus `klex.api.app` auf dem `Controller` des Prüfstands: am Gerät auf `api.host` und `api.port` (der Laptop öffnet `http://10.42.0.1:8000`), im Simulator auf einem freien Port von `127.0.0.1`. `Browser` ist ein Stellvertreter für ein offenes Dashboard: Er hört auf `/api/ws`, schickt die Lebenszeichen und hält fest, wann welche Statusmeldung eintrifft. Dafür startet der Prüfstand das Gerät mit eingeschalteter Überwachung der Lebenszeichen neu (`bench.restart(watched=True, sim_speed=5)`); ein simuliertes Gerät läuft in diesen Tests mit fünffacher Echtzeit statt in virtueller Zeit, weil es eine Verbindung, die einige Sekunden ausbleibt, nur in echter Zeit gibt. In allen anderen Tests ist die Überwachung aus: Das Programm ist kein Dashboard.
+
+Ein Test bekommt das Gerät im Leerlauf und muss es dort hinterlassen. Er darf die Steuerung mit anderen Einstellungen neu starten (`bench.restart(overrides)`), zum Beispiel T08 mit einem Grenzwert, den keine Mischung erfüllt. Der Grenzwert jedes Kriteriums wird aus den Einstellungen gelesen und mit seinem Namen in den Eintrag geschrieben.
+
+Einstellungen (Gruppe `protokoll`, eigene Annahmen ausser den Anzahlen aus dem Testplan):
+
+| Wert | Standard | Bedeutung |
+|---|---|---|
+| `pump_check_run_s` | 3 s | T02: Laufzeit jeder einzelnen Pumpe |
+| `pump_stop_run_s` / `pump_stop_after_s` | 20 s / 2 s | T02: Lauf, der per Befehl gestoppt wird, und Zeitpunkt des Stopps |
+| `dose_repeats` | 5 | T03: Ausgaben je Kanal |
+| `sensor_repeats` | 10 | T05: Messungen derselben Mischung |
+| `reference_colours` | 5 | T07: Referenzfarben |
+| `unreachable_target` | (60, 100, −100) | T08: Farbe ausserhalb des erreichbaren Farbraums (L, a, b) |
+| `limit_test_delta_e` | 0.02 | T08: Grenzwert, den keine Mischung erfüllt |
+| `status_delay_s` | 1 s | T13, Q06: Frist, in der eine Zustandsänderung im Dashboard ankommt |
+| `full_runs` | 3 | T14: vollständige Abläufe |
+| `capture_additions` | 5 | T15: kumulative Zugaben |
+| `repeat_count` | 3 | T17: Wiederholungen je Rezept |
+| `repeat_recipes` | drei Rezepte zu 50 ml | T17 und T09; das erste ist auch die Mischung von T05 |

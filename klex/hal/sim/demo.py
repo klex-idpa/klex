@@ -1,8 +1,10 @@
 """Demo of the simulated device: ``uv run python -m klex.hal.sim.demo [hex]``.
 
-Calibrates the virtual pumps and sensor, mixes a target colour with the
-placeholder model and corrects it in bounded rounds. Output is in German
-because it doubles as a first impression of the product flow.
+Shows the hardware abstraction on its own, without the control layer:
+calibrates the virtual pumps and sensor by hand, mixes a target colour with
+the model in operation and corrects it in bounded rounds. The product flow
+with states and safety is ``klex.control.demo``. Output is in German, as on
+the dashboard.
 """
 
 from __future__ import annotations

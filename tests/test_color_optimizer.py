@@ -151,7 +151,7 @@ def test_correction_accounts_for_the_gap_between_model_and_measurement(run, opti
 
 
 def test_targets_are_reached_within_six_rounds(run, optimizer, settings):
-    # F46, T07 and the done criterion of S3, on the simulated device with its
+    # F46 and T07, on the simulated device with its
     # pump errors, afterflow and sensor noise.
     mixing = settings.mixing
     targets = reachable_targets(run.bench, 8, seed=7)

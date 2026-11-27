@@ -1,6 +1,7 @@
-"""Real drivers for the Raspberry Pi 5. Written by session S6.
+"""Real drivers for the Raspberry Pi 5.
 
-This package is only imported when ``KLEX_HW=real``. Importing it loads no
+This package is only imported for the real device (``KLEX_HW=real``, the
+default on a Pi, and the bring-up scripts in ``tools/``). Importing it loads no
 hardware library either: smbus2, spidev, gpiozero and picamera2 are imported
 inside ``bus.py`` and ``camera.py`` at the moment a component is initialised.
 That is why a library or a component that is missing shows up as a fault of
