@@ -94,6 +94,7 @@ export interface Status {
   cup_total_ml: number;
   last_measurement: Lab | null;
   last_delta_e: number | null;
+  last_channels: number[] | null;
   history: RoundInfo[];
   run_id: number | null;
   end_reason: string | null;

@@ -88,6 +88,10 @@ class AddDataPoint(_Args):
     ) = None
 
 
+class MeasureCup(_Args):
+    extra_stir_s: Number = 0.0
+
+
 class StartSelftest(_Args):
     targets: StrictInt | None = None
 
@@ -135,6 +139,7 @@ COMMANDS: dict[str, CommandSpec] = {
         StartDataCapture, lambda c, a: c.start_data_capture(a.series, a.seed, a.random)
     ),
     "add_data_point": CommandSpec(AddDataPoint, lambda c, a: c.add_data_point(a.additions_ml)),
+    "measure_cup": CommandSpec(MeasureCup, lambda c, a: c.measure_cup(a.extra_stir_s)),
     "confirm_cup_change": _plain("confirm_cup_change"),
     "start_selftest": CommandSpec(StartSelftest, lambda c, a: c.start_selftest(a.targets)),
     "start_pump_calibration": CommandSpec(

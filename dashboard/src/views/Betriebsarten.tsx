@@ -39,11 +39,14 @@ function DataCapture() {
   const session = status.data_capture;
   const [series, setSeries] = useState("");
   const [random, setRandom] = useState(false);
+  const [stir, setStir] = useState("");
   const [manual, setManual] = useState<string[]>(info.channels.map(() => ""));
   const points = usePolled<Points>("/api/data-points?limit=8", session?.points_total ?? status.mode);
 
   const amounts = manual.map((text) => (text.trim() === "" ? 0 : Number(text.replace(",", "."))));
   const manualOk = amounts.every((v) => Number.isFinite(v) && v >= 0) && amounts.some((v) => v > 0);
+  const stirSeconds = stir.trim() === "" ? 0 : Number(stir.replace(",", "."));
+  const stirOk = Number.isFinite(stirSeconds) && stirSeconds >= 0;
   const stored = points && (
     <Facts
       items={[
@@ -129,6 +132,10 @@ function DataCapture() {
             <p className="with-swatch">
               <Swatch hex={status.last_measurement.hex} size="m" /> Letzte Messung{" "}
               {status.last_measurement.hex}
+              <span className="muted">
+                L {num(status.last_measurement.L, 1)} · a {num(status.last_measurement.a, 1)} · b{" "}
+                {num(status.last_measurement.b, 1)}
+              </span>
             </p>
           )}
         </div>
@@ -161,6 +168,23 @@ function DataCapture() {
               Diese Zugabe dosieren
             </CommandButton>
           </div>
+          <p className="label">Becher erneut messen, ohne Zugabe</p>
+          <div className="form-row">
+            <label className="input-label">
+              Vorher rühren, Sekunden
+              <input
+                className="input input-short"
+                inputMode="decimal"
+                placeholder="0"
+                value={stir}
+                onChange={(event) => setStir(event.target.value)}
+              />
+            </label>
+            <CommandButton command="measure_cup" ready={stirOk} args={() => ({ extra_stir_s: stirSeconds })}>
+              Nur messen
+            </CommandButton>
+          </div>
+          <p className="facts">Speichert keinen Datenpunkt · für die Wiederholmessungen T05 und T09</p>
         </div>
       </div>
       <div className="actions actions-end">

@@ -100,6 +100,7 @@ NOT_ALLOWED_IN_IDLE = {
     "acknowledge": {},
     "reset": {},
     "add_data_point": {},
+    "measure_cup": {},
     "confirm_cup_change": {},
     "run_pump_calibration": {},
     "enter_pump_amount": {"measured_ml": 20.0},
@@ -300,8 +301,14 @@ def test_data_capture_with_a_cup_change(rig, client):
     status = client.get("/api/status").json()
     assert status["data_capture"]["cup_number"] == 2 and status["cup_total_ml"] == 0
     assert rig.hw.world.total_volume() == 0.0  # the simulator helper swapped the cup
+    assert command(client, "measure_cup").status_code == 409  # nothing in the cup yet
     assert command(client, "add_data_point", {"additions_ml": [2, 0, 0, 0, 8]}).status_code == 200
     rig.wait()
+    # Measuring again stores nothing (T05, T09).
+    assert command(client, "measure_cup", {"extra_stir_s": 5}).status_code == 200
+    again = rig.wait().to_dict()
+    assert len(again["last_channels"]) == 10 and again["last_measurement"]["hex"].startswith("#")
+    assert command(client, "measure_cup", {"extra_stir_s": "lang"}).status_code == 422
     assert command(client, "end_session").status_code == 200
 
     data = client.get("/api/data-points", params={"limit": 2}).json()

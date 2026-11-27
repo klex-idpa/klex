@@ -2,7 +2,9 @@
 
 Options::
 
-    --host, --port   where to listen (default from the settings group ``api``)
+    --host, --port   where to listen. Without them the environment variables
+                     ``KLEX_HOST`` and ``KLEX_PORT`` decide, then the settings
+                     group ``api``
     --demo           simulator only: start with pump, sensor and camera
                      already calibrated, so that a mix can be shown at once
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from collections.abc import Sequence
 
 import uvicorn
@@ -18,6 +21,9 @@ import uvicorn
 from klex.api.app import create_app
 from klex.api.server import build_controller
 from klex.config import load_settings
+
+ENV_HOST = "KLEX_HOST"
+ENV_PORT = "KLEX_PORT"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -37,8 +43,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         uvicorn.run(
             create_app(controller),
-            host=args.host or settings.api.host,
-            port=args.port or settings.api.port,
+            host=args.host or os.environ.get(ENV_HOST) or settings.api.host,
+            port=args.port or int(os.environ.get(ENV_PORT) or settings.api.port),
             log_level="warning",
         )
     finally:
