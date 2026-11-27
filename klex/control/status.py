@@ -48,6 +48,7 @@ class Command(StrEnum):
     ADD_DATA_POINT = "add_data_point"
     CONFIRM_CUP_CHANGE = "confirm_cup_change"
     START_SELFTEST = "start_selftest"
+    RETRAIN_MODEL = "retrain_model"
     START_PUMP_CALIBRATION = "start_pump_calibration"
     RUN_PUMP_CALIBRATION = "run_pump_calibration"
     ENTER_PUMP_AMOUNT = "enter_pump_amount"
@@ -121,6 +122,19 @@ class DataCaptureInfo:
     points_in_cup: int
     points_total: int
     room_ml: float  # what still fits into the cup
+    source: str = "plan"  # where additions without amounts come from: "plan" or "random"
+    steps_left_in_cup: int | None = None  # planned additions left for this cup
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """The mixing model in use and the result of the last retraining (F20, F24)."""
+
+    name: str
+    fitted: bool  # False: guessed coefficients, no data points behind it yet
+    training: bool  # a retraining is running
+    trained_at: datetime | None = None  # last retraining since the start
+    comparison: dict[str, Any] | None = None  # Comparison.to_dict() of that retraining
 
 
 @dataclass(frozen=True)
@@ -200,6 +214,7 @@ class Status:
     data_capture: DataCaptureInfo | None = None
     selftest: SelftestInfo | None = None
     calibration: CalibrationInfo | None = None
+    model: ModelInfo | None = None
 
     @property
     def cup_total_ml(self) -> float:

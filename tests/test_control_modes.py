@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import itertools
+import json
 
+import numpy as np
 import pytest
-from controlkit import RECIPE, Rigs, ScriptedOptimizer
+from controlkit import FAR_TARGET, RECIPE, Rigs, ScriptedOptimizer
 
-from klex.api.db import CalibrationKind, Database, RunMode
-from klex.color import default_card, total_ml
+from klex.api.db import CalibrationKind, Database, EventKind, RunMode
+from klex.color import Lab, default_card, total_ml
+from klex.color.training import collection_plan
 from klex.control import Command, CommandError, EndReason, Mode, Prompt, State
 from klex.control.demo import main as demo_main
 from klex.hal import PumpCalibration
@@ -26,7 +29,7 @@ def rigs():
 def test_data_capture_stores_five_cumulative_points(rigs):
     rig = rigs.make()
     c = rig.controller
-    c.start_data_capture(series="t15", seed=3)
+    c.start_data_capture(series="t15", seed=3, random=True)
     status = c.status()
     assert status.mode is Mode.DATA_CAPTURE and status.state is State.IDLE
     assert status.data_capture.series == "t15-b1"
@@ -63,7 +66,7 @@ def test_data_capture_stops_at_the_volume_limit_and_asks_for_a_cup_change(rigs):
     rig = rigs.make()
     c = rig.controller
     limit = rig.settings.mixing.max_volume_ml
-    c.start_data_capture(series="voll", seed=1)
+    c.start_data_capture(series="voll", seed=1, random=True)
     with pytest.raises(CommandError):
         c.add_data_point((0.0, 0.0, 0.0, 0.0, limit + 1.0))
     with pytest.raises(CommandError):
@@ -96,6 +99,109 @@ def test_data_capture_stops_at_the_volume_limit_and_asks_for_a_cup_change(rigs):
     c.end_session()
     status = c.status()
     assert status.mode is Mode.NONE and status.state is State.IDLE and status.data_capture is None
+
+
+def test_data_capture_follows_the_collection_plan_by_default(rigs):
+    # F51: the plan of the model training, with different fill levels per cup.
+    rig = rigs.make()
+    c = rig.controller
+    plan = collection_plan(rig.settings)
+    c.start_data_capture(series="plan")
+    status = c.status()
+    assert status.data_capture.source == "plan"
+    assert status.data_capture.steps_left_in_cup == len(plan[0]) == 5
+
+    totals = []
+    for cup, steps in enumerate(plan[:2], start=1):
+        for _ in steps:
+            assert c.status().prompt is None
+            c.add_data_point()
+            status = rig.wait()
+            assert status.history == () and status.state is State.IDLE
+        # The cup's plan is done: a cup change is asked for, nothing more is dosed.
+        assert status.prompt is Prompt.CUP_CHANGE and status.data_capture.steps_left_in_cup == 0
+        with pytest.raises(CommandError):
+            c.add_data_point()
+        records = rig.db.list_data_points(f"plan-b{cup}")
+        assert [r.source for r in records] == ["plan"] * len(steps)
+        assert all(len(r.point.channels) == 10 for r in records)
+        expected = np.cumsum(np.array(steps), axis=0)
+        for record, volumes in zip(records, expected, strict=True):
+            assert record.point.volumes_ml == pytest.approx(tuple(volumes), abs=1e-6)
+        totals.append(total_ml(status.cup_ml))
+        assert totals[-1] <= rig.settings.mixing.max_volume_ml + 1e-6
+        rig.hw.world.empty_cup()
+        c.confirm_cup_change()
+    assert abs(totals[0] - totals[1]) > 1.0  # cups end at different fill levels
+    assert c.status().data_capture.steps_left_in_cup == len(plan[2])
+
+
+# Model (F20, F24) ----------------------------------------------------------------
+
+
+def test_rounds_of_a_mixing_run_are_stored_as_data_points(rigs):
+    optimizer = ScriptedOptimizer(corrections=[(0.0, 1.0, 0.0, 0.0, 4.0)])
+    rig = rigs.make(optimizer=optimizer)
+    c = rig.controller
+    c.set_target(FAR_TARGET)
+    rig.wait()
+    c.start_mix()
+    status = rig.wait()
+    assert len(status.history) == 2
+    records = rig.db.list_data_points(f"run-{status.run_id}")
+    assert len(records) == 2
+    for record, info in zip(records, status.history, strict=True):
+        assert record.source == "mix"  # told apart from capture-mode points
+        assert record.point.volumes_ml == info.cup_ml and record.point.lab == info.measured
+        assert len(record.point.channels) == 10
+
+
+def test_retrain_model_from_stored_data(rigs, tmp_path):
+    rig = rigs.make({"paths": {"data_dir": str(tmp_path)}}, factories=True)
+    c = rig.controller
+    before = c.status()
+    assert before.allows(Command.RETRAIN_MODEL)
+    assert before.model.name and not before.model.fitted and before.model.comparison is None
+    old_optimizer = c.optimizer
+
+    # Too few points: a message, no fault, still Leerlauf.
+    c.retrain_model()
+    status = rig.wait(60.0)
+    assert status.state is State.IDLE and "nicht neu erstellt" in status.message
+    assert c.optimizer is old_optimizer and not status.model.fitted
+    assert rig.db.list_events(kind=EventKind.FAULT) == []
+
+    c.start_data_capture(series="train")
+    for _ in range(3):
+        while c.status().prompt is None:
+            c.add_data_point()
+            rig.wait()
+        rig.hw.world.empty_cup()
+        c.confirm_cup_change()
+    with pytest.raises(CommandError):
+        c.retrain_model()  # not in the middle of another mode
+    c.end_session()
+
+    seen = []
+    c.subscribe(lambda s: seen.append((s.busy, s.model.training, s.allowed_commands)))
+    c.retrain_model()
+    status = rig.wait(120.0)
+    assert (True, True, ()) in seen  # busy while it fits, and nothing else is offered
+    assert status.state is State.IDLE and not status.busy and not status.model.training
+    assert status.message.startswith("Modell neu erstellt: ")
+    assert "auf den Prüfdaten" in status.message
+    assert status.model.fitted and status.model.trained_at is not None
+    comparison = status.model.comparison
+    assert comparison["chosen"] == status.model.name and comparison["n_points"] == 15
+    json.dumps(status.to_dict())
+    assert (tmp_path / "models" / "mischmodell.json").is_file()
+    assert c.optimizer is not old_optimizer and c.model.fitted
+
+    # The new model is the one the next recipe comes from.
+    c.set_target(Lab.from_hex("#f1c40f"), "hex")
+    status = rig.wait(60.0)
+    assert status.state is State.RECIPE and status.recipe is not None
+    assert not status.allows(Command.RETRAIN_MODEL)
 
 
 # Self-test (F52, T15) ------------------------------------------------------------

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from klex.api.db import EventKind, RunMode
 from klex.color.lab import Lab
 from klex.color.mix import EMPTY, total_ml
+from klex.color.model import DataPoint
 from klex.color.optimizer import Recipe
 from klex.control import texts
 from klex.control.core import ACTUATOR_PARTS, CommandError, Core
@@ -132,7 +133,7 @@ class MixingMixin(Core):
                 self._round_measured = None
                 self._round_delta = None
                 self._round_started = round_started
-            _, measured = self._dose_stir_measure(additions)
+            reading, measured = self._dose_stir_measure(additions)
             round_s = clock.now() - round_started
             delta_e = measured.delta_e(target)  # F42
             with self._lock:
@@ -177,6 +178,15 @@ class MixingMixin(Core):
                 )
             self.db.add_round(
                 run_id, number, info.dosed_ml, info.cup_ml, measured, delta_e, outcome, at=at
+            )
+            # Every measured round also feeds the model (risk table, chapter 7.3).
+            # Series and source tell these points apart from capture-mode ones.
+            channels = tuple(float(v) for v in self.calibrator.normalise(reading, self._sensor_cal))
+            self.db.add_data_point(
+                DataPoint(info.cup_ml, measured, channels),
+                f"run-{run_id}",
+                at=at,
+                source=mode.value,
             )
             with self._lock:
                 self._round_open = False
