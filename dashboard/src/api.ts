@@ -47,8 +47,16 @@ export interface SelftestResult {
   delta_e_per_round: (number | null)[];
 }
 
+export interface PatchState {
+  index: number;
+  name: string;
+  lab: Lab;
+  state: "open" | "ok" | "saturated";
+  delta_e: number | null;
+}
+
 export interface CalibrationInfo {
-  kind: "pump" | "camera" | "sensor";
+  kind: "pump" | "camera" | "camera_patches" | "sensor";
   can_save: boolean;
   channel: number | null;
   runs: [number, number][];
@@ -63,6 +71,13 @@ export interface CalibrationInfo {
   patches_measured: number[];
   patches_total: number;
   residual_delta_e: number | null;
+  flat: "pending" | "done" | "skipped" | null;
+  usable: number | null;
+  needed: number | null;
+  can_finish: boolean;
+  patches: PatchState[];
+  max_delta_e: number | null;
+  saved: boolean;
 }
 
 export type Mode =
@@ -72,6 +87,7 @@ export type Mode =
   | "selftest"
   | "calibrate_pump"
   | "calibrate_camera"
+  | "calibrate_camera_patches"
   | "calibrate_sensor";
 
 export interface Status {
@@ -120,6 +136,7 @@ export interface Status {
     finished: boolean;
   } | null;
   calibration: CalibrationInfo | null;
+  camera_calibration_default: "patches" | "card";
   model: {
     name: string;
     fitted: boolean;
@@ -136,7 +153,9 @@ export interface SimState {
   cup_ml: Volumes;
   cup_total_ml: number;
   cup_hex: string | null;
-  scene: "object" | "card" | "empty";
+  scene: "object" | "card" | "empty" | "patch" | "overexposed";
+  scene_patch: number | null;
+  mishap: "flat" | "patch" | null;
   object_colours: string[];
   under_sensor: number | null;
   under_sensor_name: string | null;
@@ -161,6 +180,8 @@ export interface Info {
   heartbeat_interval_s: number;
   card: {
     name: string;
+    illuminant: string | null;
+    observer: string | null;
     rows: number;
     columns: number;
     patches: { index: number; name: string; lab: Lab }[];
@@ -223,6 +244,7 @@ export interface CalibrationEntry {
     n_patches?: number;
     residual_delta_e?: number;
     card?: string;
+    way?: "patches" | "card";
   } | null;
   unreadable: boolean;
   history: { id: number; created_at: string; note: string }[];
