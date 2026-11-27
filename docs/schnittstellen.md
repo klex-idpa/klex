@@ -51,7 +51,7 @@ Abhängigkeiten laufen nur in eine Richtung: `api` (Webserver) nutzt `control`, 
 
 **Volumen im Becher und Rezepte** sind ein Tupel aus fünf `float` in ml (`klex.color.Volumes`). Hilfsfunktionen in `klex.color`: `as_volumes(werte)` prüft und wandelt um, `fractions_of(volumen)` ergibt die Anteile mit Summe 1, `add_volumes(a, b)`, `total_ml(volumen)`.
 
-**Einstellungen.** `klex.config.load_settings()` liefert ein unveränderliches `Settings`-Objekt mit den Gruppen `channels`, `mixing`, `dosing`, `stirring`, `sensor`, `camera`, `vision`, `model`, `selftest`, `control`, `protokoll`, `wiring`, `paths`. `control` beschreibt Abschnitt 12, `wiring` Abschnitt 2, `protokoll` Abschnitt 13. Jeder als «vorläufig» markierte Wert des Pflichtenhefts steht dort und nirgends sonst. Für Tests: `Settings()` (Standardwerte) und `settings.with_overrides({"mixing": {"max_rounds": 3}})`.
+**Einstellungen.** `klex.config.load_settings()` liefert ein unveränderliches `Settings`-Objekt mit den Gruppen `channels`, `mixing`, `dosing`, `stirring`, `sensor`, `camera`, `vision`, `model`, `selftest`, `control`, `api`, `protokoll`, `wiring`, `paths`. `control` beschreibt Abschnitt 12, `wiring` Abschnitt 2, `api` Abschnitt 13, `protokoll` Abschnitt 14. Jeder als «vorläufig» markierte Wert des Pflichtenhefts steht dort und nirgends sonst. Für Tests: `Settings()` (Standardwerte) und `settings.with_overrides({"mixing": {"max_rounds": 3}})`.
 
 | Wichtige Werte | Standard | Anforderung |
 |---|---|---|
@@ -891,7 +891,133 @@ Gruppe `control` (keine Werte aus dem Pflichtenheft):
 | `control.data_capture_addition_ml` | 12 ml | jede weitere zufällige Zugabe (F51) |
 | `dosing.calibration_short_run_s` | 5 s | kurzer Lauf der Pumpenkalibrierung (F53) |
 
-## 13. Testprotokoll (`klex.protokoll`)
+## 13. Webserver und Dashboard (`klex.api`)
+
+Besitzer: S5. Stand: Session S5. Der Webserver enthält keine Gerätelogik: Er reicht Befehle an den `Controller` weiter (Abschnitt 12), liest die Datenbank (Abschnitt 10) und liefert das Dashboard aus.
+
+### Starten
+
+```bash
+uv run python -m klex.api                      # auf dem Pi: echtes Gerät (systemd-Dienst, Q04)
+KLEX_HW=sim uv run python -m klex.api --demo   # Vorführung am Rechner, dann http://localhost:8000
+```
+
+| Angabe | Bedeutung |
+|---|---|
+| `--host`, `--port` | Adresse und Port. Ohne Angabe gelten `KLEX_HOST` und `KLEX_PORT`, danach `api.host` (`0.0.0.0`) und `api.port` (`8000`). |
+| `--demo` | nur Simulator: Sind noch keine Kalibrierungen gespeichert, werden Pumpen, Sensor und Kamera an einem Zwilling des simulierten Geräts kalibriert und gespeichert, damit sofort gemischt werden kann. Mit `KLEX_HW=real` wird die Option abgelehnt. |
+| `KLEX_HW`, `KLEX_DATA_DIR`, `KLEX_CONFIG` | wie in den Abschnitten 1 und 2 |
+| `KLEX_SIM_SPEED` | Simulator: Faktor auf die Echtzeit. Ohne Angabe gilt `api.sim_default_speed` (8): eine Erstmischung dauert dann rund acht Sekunden. |
+
+Ablauf beim Start: Einstellungen laden, Gerät nach `KLEX_HW` erzeugen, Datenbank öffnen, **einen** `Controller` bauen und starten (Zustand Leerlauf, F06), dann den Server. Beim Beenden (auch mit Strg+C oder nach einem Absturz des Servers) ruft der Start `controller.shutdown()` auf: Aktoren aus.
+
+**Simulator und Lebenszeichen.** `control.heartbeat_timeout_s` wird auf der Geräteuhr gemessen. Läuft die virtuelle Uhr schneller als die Echtzeit, wird das Fenster mit dem Faktor gestreckt, damit es fünf echte Sekunden bleibt. Bei `KLEX_SIM_SPEED=0` (Zeit springt) ist die Überwachung aus. Am echten Gerät wird nichts verändert.
+
+**Hinter einem Reverse Proxy.** Das Dashboard benutzt nur Adressen ohne Host (`/api/...`, `/assets/...`) und leitet die WebSocket-Adresse aus der Seitenadresse ab (`wss`, wenn die Seite über `https` kommt). Der Proxy muss `/api/ws` als WebSocket durchreichen. Das Dashboard erwartet, an der Wurzel der Domain zu liegen.
+
+### Einstellungen
+
+Gruppe `api` (keine Werte aus dem Pflichtenheft):
+
+| Wert | Standard | Bedeutung |
+|---|---|---|
+| `api.host`, `api.port` | `0.0.0.0`, 8000 | wo der Server lauscht (F02: eigenes WLAN des Pi) |
+| `api.heartbeat_interval_s` | 1 s | Abstand der Lebenszeichen des Dashboards (F63) |
+| `api.sim_default_speed` | 8 | Geschwindigkeit des Simulators ohne `KLEX_SIM_SPEED` |
+| `api.csv_delimiter` | `;` | Trennzeichen der CSV-Exporte |
+| `api.max_page_size` | 500 | längste Liste, die ein Lese-Endpunkt in einer Antwort liefert |
+
+### Befehle
+
+`POST /api/commands/<name>` mit einem JSON-Objekt als Argumente (leer oder weggelassen, wenn der Befehl keine hat). `<name>` ist der Wert aus `klex.control.Command`; für jeden Befehl des `Controller` gibt es genau diese eine Adresse (`klex/api/commands.py`, ein Test prüft die Vollständigkeit).
+
+| Befehl | Argumente |
+|---|---|
+| `capture`, `start_mix`, `abort`, `acknowledge`, `reset`, `confirm_cup_change`, `end_session`, `retrain_model`, `start_camera_calibration`, `capture_camera_calibration`, `start_sensor_calibration`, `save_calibration` | keine |
+| `set_target` | genau eines von `{"hex": "#c8a24a"}`, `{"rgb": [200, 162, 74]}` (ganze Zahlen 0 bis 255), `{"lab": [68.5, 4.2, 49.9]}` (L 0 bis 100, a und b von -128 bis 127). Die Herkunft (`hex`, `rgb`, `lab`) geht als `source` an die Steuerung (F13). |
+| `select_colour` | `{"index": 0}` |
+| `start_data_capture` | `{"series": "reihe-1", "seed": 3, "random": false}`, alle freiwillig |
+| `add_data_point` | `{"additions_ml": [c, m, y, k, w]}` oder leer für die nächste Zugabe des Plans |
+| `measure_cup` | `{"extra_stir_s": 10}`, freiwillig |
+| `start_selftest` | `{"targets": 3}`, freiwillig |
+| `start_pump_calibration` | `{"channel": 0}` |
+| `run_pump_calibration` | `{"seconds": 20}`, freiwillig |
+| `enter_pump_amount` | `{"measured_ml": 20.6}` |
+| `measure_sensor_step` | `{"patch": 5}`, freiwillig |
+
+| Antwort | Bedeutung |
+|---|---|
+| 200 `{"ok": true, "status": {...}}` | angenommen. Der Befehl kehrt sofort zurück; das Ergebnis kommt über den Status. |
+| 409 `{"detail": "<deutscher Text>"}` | von der Steuerung abgelehnt (`CommandError`): im Moment nicht erlaubt oder inhaltlich ungültig. **Es wurde nichts an die Hardware geschickt.** |
+| 422 `{"detail": "<deutscher Text>"}` | Argumente fehlen, haben den falschen Typ oder sind unbekannt. Der Befehl erreicht die Steuerung nicht. |
+| 404 | diesen Befehl gibt es nicht |
+
+`POST /api/heartbeat`: Lebenszeichen ohne WebSocket (für Skripte).
+
+### Live-Status (Q06)
+
+`WebSocket /api/ws`. Der Server schickt sofort und danach bei **jeder** Meldung der Steuerung eine Nachricht:
+
+```json
+{"type": "status", "seq": 17, "clients": 2, "status": { ... }, "sim": { ... }}
+```
+
+`status` ist `Status.to_dict()` (Abschnitt 12), `clients` die Zahl der offenen Dashboards, `seq` zählt die Nachrichten, `sim` gibt es nur im Simulator. `GET /api/status` liefert denselben Status einmalig.
+
+- Der Browser schickt alle `api.heartbeat_interval_s` Sekunden `{"type": "heartbeat"}`. Jedes davon wird zu `controller.heartbeat()`. Solange mindestens ein Dashboard offen ist, sieht die Steuerung also ein Lebenszeichen; sind alle geschlossen oder getrennt, bleibt es aus, und ein arbeitender Ablauf hält nach `control.heartbeat_timeout_s` sicher an (F63). Der Takt kommt aus einem Web Worker, damit ihn der Browser in einem Tab im Hintergrund nicht drosselt.
+- Mehrere Browser: Alle bekommen jede Änderung, jeder darf Befehle schicken; die Steuerung führt nie zwei gleichzeitig aus (der zweite bekommt 409). Pro Browser wird nur die jeweils neueste Nachricht bereitgehalten: Eine langsame Verbindung überspringt Zwischenstände, statt einen Rückstau aufzubauen, und bremst die anderen nicht.
+- Bricht die Verbindung ab, verbindet sich das Dashboard jede Sekunde neu und zeigt bis dahin «Keine Verbindung zum Gerät»; alle Schaltflächen sind gesperrt.
+
+### Lesen
+
+| Adresse | Inhalt |
+|---|---|
+| `GET /api/info` | was sich im Betrieb nicht ändert: Kanäle, Grenzwerte, Referenzkarte, Texte der Endgründe und Aufforderungen, `simulated`, `heartbeat_interval_s`, Liste der Befehle |
+| `GET /api/runs?limit=50&offset=0&series=` | Vorgänge, neueste zuerst, jeder mit `rounds` und `end_reason_text` (F45) |
+| `GET /api/runs/<id>` | ein Vorgang mit `rounds` und seinen `events`; 404, wenn es ihn nicht gibt |
+| `GET /api/events?limit=100&kind=` | Ereignisprotokoll, neueste zuerst |
+| `GET /api/data-points?limit=100&series=` | `total`, `series` (Anzahl Becher) und die neuesten Datenpunkte (F51) |
+| `GET /api/calibrations` | je Art (`pump`, `camera`, `sensor`): `active_since`, `active` (Güte: Fördermenge und Nachlauf je Kanal, oder Anzahl Felder und `residual_delta_e`), `unreadable`, `history`; bei den Pumpen zusätzlich `channel_dates` (Datum je Kanal) |
+| `GET /api/model` | Modell in Betrieb, Vergleich der beiden Varianten aus `data/exports/modellvergleich.json` (`report`, sonst `null`), Anzahl Datenpunkte (F24, T06) |
+
+Farben kommen überall als `{"L", "a", "b", "hex"}`, Zeitpunkte als ISO-Text. `limit` wird auf `api.max_page_size` begrenzt.
+
+### CSV-Export (F45, T15)
+
+| Adresse | Inhalt |
+|---|---|
+| `GET /api/export/runs.csv` | Vorgänge mit ihren Durchgängen: **eine Zeile je Durchgang**, die Spalten des Vorgangs wiederholen sich. Ein Vorgang ohne Durchgang (vor dem Start abgelehnt, F22) hat eine Zeile. Mit `?run_id=<id>` nur ein Vorgang. |
+| `GET /api/export/data-points.csv` | Datenpunkte: Becherinhalt je Kanal, Messwert, Herkunft, zehn Sensorkanäle |
+| `GET /api/export/events.csv` | Ereignisprotokoll, `Details` als JSON |
+
+Alle drei: älteste zuerst, UTF-8 mit BOM, Trennzeichen `api.csv_delimiter`, Dezimalpunkt, deutsche Spaltentitel mit den Kanalnamen aus `channels.labels`, Dateiname `klex_<inhalt>_<datum>-<zeit>.csv`.
+
+### Dashboard
+
+Quelle: `dashboard/` (React, Vite, TypeScript). Gebaut nach `klex/api/static/` und dort **eingecheckt**, weil der Pi weder Node noch Internet hat. FastAPI liefert die Dateien aus; unbekannte Adressen ausserhalb von `/api` ergeben die Startseite. Die Schrift (Instrument Sans) liegt im Build, es gibt keine Anfrage ins Internet. `/docs` und `/redoc` von FastAPI sind abgeschaltet, weil sie Skripte von einem CDN laden würden; `/openapi.json` bleibt.
+
+```bash
+cd dashboard
+npm ci
+npm run build      # Typprüfung und Build nach klex/api/static
+npm run dev        # Entwicklung mit Vite, /api geht an localhost:8000
+```
+
+Nach jeder Änderung in `dashboard/` neu bauen und `klex/api/static` mit einchecken. Der CI-Job `dashboard` baut neu und schlägt fehl, wenn der eingecheckte Build nicht dem entspricht, was die Quelle ergibt.
+
+Vier Ansichten (`#/mischen`, `#/betriebsarten`, `#/kalibrierung`, `#/protokoll`). Regeln, die für alle gelten:
+
+- Eine Schaltfläche für einen Befehl ist genau dann aktiv, wenn `status.allowed_commands` ihn nennt und die Verbindung steht. Das Dashboard entscheidet nie selbst, was erlaubt ist.
+- Not-Aus, Abbruch, Störungen und Verbindungsverlust stehen in jeder Ansicht zuoberst. «Quittieren» gibt es nur im Zustand Abbruch und nicht, solange der Not-Aus gedrückt ist (F62).
+- Hinweise der Steuerung (`status.message`) und abgelehnte Befehle (Text der 409-Antwort) erscheinen als Zeile unter dieser Meldung.
+
+### Simulator-Bedienfeld
+
+Nur wenn das Gerät simuliert ist (`hw.simulated`): `GET /api/sim` und `POST /api/sim/estop`, `/scene`, `/cup`, `/sensor`, `/fault`, `/assist`. Mit einem nicht simulierten Gerät gibt es diese Adressen nicht (Test `test_no_simulator_routes_on_a_device_that_is_not_simulated`). Im Dashboard ist das Feld gestrichelt umrandet und mit «Simulator, nicht Teil des Geräts» beschriftet.
+
+Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken und entriegeln, Gegenstand oder Referenzkarte in die Fotobox legen, ein Farbfeld unter den Sensor halten, einen leeren Becher einsetzen, eine Komponente ausfallen lassen. Es wirkt nur auf die virtuelle Welt (`hw.world`), nie auf die Hardware-Schnittstellen. Der «Helfer» (Standard: ein) erledigt die Handgriffe, die ein Befehl voraussetzt, unmittelbar bevor der Befehl an die Steuerung geht (frischer Becher vor `start_mix`, Karte vor `capture_camera_calibration`, das verlangte Farbfeld vor `measure_sensor_step`). In der Pumpenkalibrierung zeigt das Dashboard, was wirklich im Messbecher ist, damit man den Wert eintragen kann.
+
+## 14. Testprotokoll (`klex.protokoll`)
 
 Gebaut von S7. Führt die Tests aus Kapitel 8 mit Softwareteil durch und schreibt pro Lauf einen Protokolleintrag. Benutzt nur die Befehle des `Controller` (Abschnitt 12), `klex.vision.repeatability` (T04) und `klex.color.training` (T06). Kein anderes Modul hängt von diesem Paket ab.
 

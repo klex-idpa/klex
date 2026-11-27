@@ -27,3 +27,30 @@ jobs:
         run: uv run ruff format --check .
       - name: Test
         run: uv run pytest
+
+  dashboard:
+    # The Pi has no Node, so the built dashboard is committed under
+    # klex/api/static. This job fails when that build is not what the
+    # source in dashboard/ produces.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install
+        working-directory: dashboard
+        run: npm ci
+      - name: Build (includes the type check)
+        working-directory: dashboard
+        run: npm run build
+      - name: Committed build matches the source
+        run: |
+          git add --intent-to-add klex/api/static
+          if ! git diff --exit-code --stat -- klex/api/static; then
+            echo "::error::klex/api/static is out of date. Run 'npm ci && npm run build' in dashboard/ and commit the result."
+            exit 1
+          fi
