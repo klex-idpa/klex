@@ -18,6 +18,11 @@ SupplementaryGroups=i2c spi gpio video
 WorkingDirectory=@DIR@
 Environment=KLEX_HW=real
 Environment=KLEX_DATA_DIR=@DIR@/data
+# The dashboard answers on the standard web port, so the laptop only needs
+# the address: http://10.42.0.1 (F02). The capability lets the normal user
+# bind a port below 1024; no part of the software runs as root.
+Environment=KLEX_PORT=80
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 Environment=PYTHONUNBUFFERED=1
 ExecStart=@DIR@/.venv/bin/python -m klex.api
 Restart=on-failure

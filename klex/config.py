@@ -340,8 +340,14 @@ class WiringSettings:
     # AS7341 (ams data sheet DS000504 v3-00).
     as7341_address: int = 0x39
 
-    # Stirrer: a switched output for a MOSFET or relay (F33). "gpio" uses
-    # stirrer_gpio, "pca9685" uses stirrer_pca_channel at full duty.
+    # Stirrer: a switched output for a relay module or MOSFET (F33). "gpio"
+    # uses stirrer_gpio, "pca9685" uses stirrer_pca_channel at full duty.
+    # Expected part: a 5 V mini stirrer (about 1 A) on the pump supply behind
+    # the emergency stop, switched by a relay module that is on with HIGH.
+    # That is the default below. The driver claims the pin at initialise() and
+    # drives it low in the same step. Before that, during boot, the pin is an
+    # input: the relay module needs its own pull-down on the signal input (or
+    # must read an open input as off) so that the stirrer stays off (F06).
     stirrer_output: str = "gpio"
     stirrer_gpio: int = 17
     stirrer_pca_channel: int = 15

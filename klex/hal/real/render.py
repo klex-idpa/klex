@@ -22,6 +22,11 @@ TEXT = (255, 255, 255)
 DIM = (170, 170, 170)
 ALERT = (255, 80, 60)
 
+# The German name of the abort state (F03). Written out here because the
+# hardware layer does not import the control layer. Every fault ends in this
+# state too (F63), so it is the one state drawn in the alert colour.
+ABORT_STATE = "Abbruch"
+
 _UMLAUTS = {"ä": "a", "ö": "o", "ü": "u", "Ä": "A", "Ö": "O", "Ü": "U"}
 # Heights of the Hershey simplex letters at scale 1, in pixels above the baseline.
 _CAP_HEIGHT = 22
@@ -103,7 +108,8 @@ def render_status(status: DisplayStatus, width: int = 240, height: int = 240) ->
     unit = min(width, height) / 240
     margin = round(12 * unit)
     inner = width - 2 * margin
-    alert = status.reason is not None
+    # A reason alone is no alarm: "Fertig" carries one as well (target reached).
+    alert = status.state == ABORT_STATE
 
     # State name: the largest line, it is what one reads from across the room.
     thick = max(2, round(3 * unit))
@@ -143,7 +149,7 @@ def render_status(status: DisplayStatus, width: int = 240, height: int = 240) ->
             lines[-1] = lines[-1].rstrip(".") + "..."
         for line in lines:
             line_scale = fit_scale(line, inner, reason_scale, thin)
-            draw_text(image, line, margin, y, line_scale, ALERT, thin)
+            draw_text(image, line, margin, y, line_scale, ALERT if alert else TEXT, thin)
             y += line_height
     return image
 

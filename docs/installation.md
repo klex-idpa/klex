@@ -120,7 +120,7 @@ Das Skript fragt nach dem WLAN-Passwort (mindestens 8 Zeichen). Danach:
 
 - WLAN-Name: `kleX`
 - Adresse des Geräts: `10.42.0.1`
-- Am Laptop mit `kleX` verbinden und im Browser `http://10.42.0.1` mit dem Port des Dashboards öffnen. Den Port zeigt `journalctl -u klex -n 20` beim Start des Diensts.
+- Am Laptop mit `kleX` verbinden und im Browser `http://10.42.0.1` öffnen. Der Dienst `klex` lauscht auf Port 80, eine Portangabe ist nicht nötig. (Von Hand gestartet, mit `python -m klex.api`, lauscht die Software auf Port 8000: `http://10.42.0.1:8000`.)
 
 Name und Adresse lassen sich vor dem Aufruf ändern: `KLEX_WLAN_SSID=... KLEX_WLAN_ADDRESS=10.42.0.1/24 ./deploy/wlan-ap.sh`.
 
@@ -268,6 +268,6 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 
 - [ ] `./deploy/install.sh` läuft auf dem frischen System durch; `raspi-config nonint do_i2c 0` und `do_spi 0` schalten die Busse ein.
 - [ ] Die Python-Umgebung mit Systempaketen funktioniert: picamera2 aus apt arbeitet mit dem numpy aus der Umgebung zusammen.
-- [ ] `./deploy/wlan-ap.sh`: Das WLAN `kleX` erscheint, der Laptop erhält eine Adresse, das Dashboard ist unter `10.42.0.1` erreichbar, auch nach einem Neustart (T13).
+- [ ] `./deploy/wlan-ap.sh`: Das WLAN `kleX` erscheint, der Laptop erhält eine Adresse, das Dashboard ist unter `http://10.42.0.1` (Port 80) erreichbar, auch nach einem Neustart (T13).
 - [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04).
 - [ ] Die Sicherung läuft: Nach zehn Minuten liegt ein Archiv in `~/klex-backup/`.
