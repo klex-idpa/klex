@@ -52,7 +52,9 @@ def ideal_xyz_matrix() -> np.ndarray:
     weights = np.array(
         [np.asarray(cmfs[w]) * float(illuminant[w]) for w in SPECTRAL_WAVELENGTHS_NM]
     ).T
-    return weights * (WHITE_XYZ / weights.sum(axis=1))[:, None]
+    # Contiguous copy: the memory layout decides which code path the matrix
+    # product takes, and with it the last bit of every colour.
+    return np.ascontiguousarray(weights * (WHITE_XYZ / weights.sum(axis=1))[:, None])
 
 
 def channels_to_lab(spectral: np.ndarray, matrix: np.ndarray) -> np.ndarray:

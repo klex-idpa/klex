@@ -71,7 +71,7 @@ class MixingSettings:
     # Not from the Pflichtenheft: what filling the whole cup may cost in
     # Delta E. Makes the optimizer prefer the smaller of two equally good
     # additions, so that volume stays free for later rounds (F32).
-    volume_penalty_delta_e: float = 0.5
+    volume_penalty_delta_e: float = 2.0
 
 
 @dataclass(frozen=True)
