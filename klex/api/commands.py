@@ -12,7 +12,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    model_validator,
+)
 
 from klex.color.lab import Lab
 from klex.config import N_CHANNELS
@@ -70,6 +78,8 @@ class SetTarget(_Args):
 class StartDataCapture(_Args):
     series: Annotated[str, Field(min_length=1, max_length=60)] | None = None
     seed: StrictInt | None = None
+    # False: additions follow the collection plan of the model training.
+    random: StrictBool = False
 
 
 class AddDataPoint(_Args):
@@ -122,7 +132,7 @@ COMMANDS: dict[str, CommandSpec] = {
     "acknowledge": _plain("acknowledge"),
     "reset": _plain("reset"),
     "start_data_capture": CommandSpec(
-        StartDataCapture, lambda c, a: c.start_data_capture(a.series, a.seed)
+        StartDataCapture, lambda c, a: c.start_data_capture(a.series, a.seed, a.random)
     ),
     "add_data_point": CommandSpec(AddDataPoint, lambda c, a: c.add_data_point(a.additions_ml)),
     "confirm_cup_change": _plain("confirm_cup_change"),

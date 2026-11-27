@@ -33,6 +33,9 @@ from klex.control.status import plain
 
 log = logging.getLogger(__name__)
 
+# Module level on purpose: FastAPI resolves the annotations of the routes by name.
+Limit = Annotated[int, Query(ge=1)]
+
 STATIC_DIR = Path(__file__).parent / "static"
 
 _NO_DASHBOARD = (
@@ -115,8 +118,6 @@ def create_app(controller: Controller) -> FastAPI:
     app.state.controller = controller
     app.state.sim = desk
 
-    Limit = Annotated[int, Query(ge=1, le=api.max_page_size)]
-
     # Status and commands ------------------------------------------------------
 
     @app.get("/api/status")
@@ -176,8 +177,6 @@ def create_app(controller: Controller) -> FastAPI:
                 sorted({".".join(str(p) for p in e["loc"]) or "?" for e in exc.errors()})
             )
             raise _error(422, f"Ungültige Eingabe ({where}).") from None
-        if not hasattr(controller, name):
-            raise _error(501, f"Die Steuerung kennt den Befehl «{name}» noch nicht.")
         try:
             if desk is not None:
                 desk.prepare(name, body or {})
@@ -241,6 +240,7 @@ def create_app(controller: Controller) -> FastAPI:
         limit: Limit = 50, offset: Annotated[int, Query(ge=0)] = 0, series: str | None = None
     ) -> dict[str, Any]:
         """Newest first, each run with its rounds (F45)."""
+        limit = min(limit, api.max_page_size)
         runs = db.list_runs(limit=limit, offset=offset, series=series)
         return {"runs": [run_dict(r) for r in runs], "limit": limit, "offset": offset}
 
@@ -257,11 +257,13 @@ def create_app(controller: Controller) -> FastAPI:
     @app.get("/api/events")
     def get_events(limit: Limit = 100, kind: str | None = None) -> dict[str, Any]:
         """Newest first (F05, F61 to F63)."""
+        limit = min(limit, api.max_page_size)
         return {"events": [plain(e) for e in db.list_events(limit=limit, kind=kind)]}
 
     @app.get("/api/data-points")
     def get_data_points(limit: Limit = 100, series: str | None = None) -> dict[str, Any]:
         """The newest data points (F51), newest first, and how many there are."""
+        limit = min(limit, api.max_page_size)
         records = db.list_data_points(series)
         return {
             "total": len(records),
