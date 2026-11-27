@@ -758,10 +758,13 @@ Eine Zugabe, die den Becher über `max_volume_ml` füllen würde, wird vor dem D
 |---|---|---|
 | `start_data_capture(series=None, seed=None, random=False)` | Leerlauf, Sensor kalibriert | Modus `data_capture`, frischer Becher. `series` benennt die Sitzung, jeder Becher bekommt daraus seine Serie (`<series>-b1`, `-b2`, ...). Zugaben ohne Mengenangabe folgen dem Erfassungsplan des Modelltrainings (`collection_plan`, Abschnitt 5), mit `random=True` sind sie zufällig. |
 | `add_data_point(additions_ml=None)` | Modus `data_capture`, kein Becherwechsel verlangt | Zugabe dosieren (fünf Mengen in ml, ohne Angabe die nächste des Plans oder eine zufällige), rühren, messen, Datenpunkt mit dem **gesamten** Becherinhalt und den normierten Sensorkanälen speichern (kumulativ). Eine Zugabe, die nicht mehr passt, wird abgelehnt. |
+| `measure_cup(extra_stir_s=0.0)` | Modus `data_capture`, Becher nicht leer, kein Becherwechsel verlangt | Misst den Becherinhalt erneut, ohne etwas zuzugeben (T05, T09). Mit `extra_stir_s > 0` wird zuerst so lange gerührt und die Beruhigungszeit abgewartet. Ergebnis in `status.last_measurement` und `status.last_channels`. Es wird **nichts** in die Datenbank geschrieben (kein doppelter Datenpunkt). |
 | `confirm_cup_change()` | Modus `data_capture` | neuer leerer Becher, neue Serie |
 | `end_session()` | Modus `data_capture` und in jeder Kalibrierung | Sitzung beenden, zurück in Leerlauf |
 
 Sind die Zugaben des Plans für diesen Becher gemacht (im Zufallsbetrieb: passt die nächste Zugabe von `control.data_capture_addition_ml` nicht mehr in den Becher), steht `status.prompt = "cup_change"` und `add_data_point` ist gesperrt, bis der Becherwechsel bestätigt ist. Der Plan füllt die Becher absichtlich verschieden voll und gibt in einzelnen Schritten nur Wasser zu. Nach dem letzten Becher des Plans (zehn) geht es mit einem neuen Plan weiter. `status.data_capture`: `series`, `cup_number`, `points_in_cup`, `points_total`, `room_ml`, `source` (`plan` oder `random`), `steps_left_in_cup` (verbleibende Zugaben des Plans, im Zufallsbetrieb `None`). In der Datenbank trägt jeder Datenpunkt seine Herkunft in `source`: `plan`, `random` oder `manual`.
+
+Zustandsweg von `measure_cup`: ohne Rühren Leerlauf, Messen, Leerlauf. Mit Rühren Leerlauf, Dosieren, Rühren, Messen, Leerlauf; in Dosieren läuft dabei keine Pumpe. F03 kennt keinen Weg von Leerlauf nach Rühren, und es wurde keiner hinzugefügt: Der Rührer läuft weiterhin nur im Zustand Rühren. Abbruch, Not-Aus, Störungen und Lebenszeichen wirken wie in jedem anderen Ablauf.
 
 **Modell (F20, F24)**
 
@@ -818,6 +821,7 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 | `recipe` | `Recipe` der Erstmischung mit `expected_delta_e` und `reachable` |
 | `cup_ml` | Becherinhalt laut Buchführung, fünf Werte; `cup_total_ml` die Summe |
 | `last_measurement`, `last_delta_e` | letzte Messung und ihr Delta E zur Zielfarbe |
+| `last_channels` | dieselbe Messung als zehn normierte Sensorwerte (wie `DataPoint.channels`), sonst `None` |
 | `history` | Durchgänge des laufenden Vorgangs (`RoundInfo`: `number`, `dosed_ml`, `cup_ml`, `measured`, `delta_e`, `outcome`, `duration_s`). Für das Delta E pro Durchgang und das Soll-Ist-Farbfeld. |
 | `run_id` | Vorgang in der Datenbank |
 | `end_reason`, `reason_text` | Grund für Fertig oder Abbruch (`EndReason`) und derselbe als deutscher Text, bei einer Störung mit der Komponente. Texte der Endgründe: `klex.control.END_REASON_TEXT`. |
@@ -846,7 +850,7 @@ Das Statusdisplay (F04) führt die Steuerung selbst aus dem Status nach: Zustand
 
 **Not-Aus (F61, F62).** Wirkt in jedem Zustand, auch im Leerlauf. Der Status behält den eingefrorenen Vorgang (Rezept, Durchgang, Becherinhalt, letzte Messung, `history`), dieselben Angaben stehen in `details` des Ereignisses `emergency_stop`. Solange der Taster gedrückt ist, ist kein Befehl erlaubt (`allowed_commands` leer). Nach dem Entriegeln bleibt das Gerät in Abbruch, erlaubt ist nur `acknowledge`.
 
-**Störungen (F63).** Sensor oder Kamera antworten nicht oder zu spät, ein Pumpenlauf endet unerwartet, die Verbindung zum Dashboard reisst ab, ein unerwarteter Fehler im Ablauf: sicherer Halt wie oben mit `end_reason = fault` und `status.fault`. Vor jedem Ablauf, der dosiert, werden Pumpen, Rührer, Sensor und Not-Aus-Eingang abgefragt; fehlt etwas, endet der Ablauf, bevor eine Pumpe läuft.
+**Störungen (F63).** Sensor oder Kamera antworten nicht oder zu spät, ein Pumpenlauf endet unerwartet, die Verbindung zum Dashboard reisst ab, ein unerwarteter Fehler im Ablauf: sicherer Halt wie oben mit `end_reason = fault` und `status.fault`. Vor jedem Ablauf, der dosiert, werden Pumpen, Rührer, Sensor und Not-Aus-Eingang abgefragt; fehlt etwas, endet der Ablauf, bevor eine Pumpe läuft. Eine Komponente, die beim Start oder beim letzten Quittieren fehlte (`status.hardware_faults`), gilt bis zum nächsten Quittieren als gestört, auch wenn sie inzwischen wieder antwortet: Ihr Treiber wurde nie in Betrieb genommen. Ein Ablauf, der sie braucht, endet mit der Störung dieser Komponente (zum Beispiel «Störung Kamera: keine Antwort»); nach dem Beheben quittiert der Benutzer, und die Komponente wird initialisiert.
 
 **Verbindung zum Dashboard.** S5 ruft `controller.heartbeat()` regelmässig auf, solange mindestens ein Dashboard verbunden ist (Vorschlag: jede Sekunde, ausgelöst durch die Lebenszeichen des Browsers). Jeder Befehl zählt ebenfalls als Lebenszeichen. Bleibt es länger als `control.heartbeat_timeout_s` (5 s) aus, **während ein Ablauf arbeitet** (`busy`), ist das die Störung «Verbindung zum Dashboard verloren». Ohne arbeitenden Ablauf hat ein stilles Dashboard keine Folgen. `heartbeat_timeout_s = 0` schaltet die Überwachung ab (Tests, Vorführung).
 

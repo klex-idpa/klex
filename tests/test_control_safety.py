@@ -301,3 +301,59 @@ def test_stored_calibration_of_another_method_is_not_used(rigs):
     assert status.calibrated.pump is not None
     assert not status.allows(Command.CAPTURE)
     assert status.allows(Command.START_CAMERA_CALIBRATION)
+
+
+def started_without(rigs, component):
+    """A device on which ``component`` did not answer when it was switched on."""
+    db = Database(":memory:")
+    rigs.make(db=db, start=False)  # only to have calibrations in the database
+    rig = rigs.make(db=db, calibrated=False, start=False)
+    rig.hw.world.inject_fault(component, FaultKind.MISSING)
+    status = rig.controller.startup()
+    assert status.state is State.IDLE
+    assert [f.source for f in status.hardware_faults] == [component.value]
+    return rig
+
+
+@pytest.mark.parametrize("back_again", [False, True])
+def test_camera_missing_at_start_surfaces_as_a_camera_fault(rigs, back_again):
+    # F63: not as an internal error of the controller.
+    rig = started_without(rigs, Component.CAMERA)
+    c, world = rig.controller, rig.hw.world
+    if back_again:
+        world.clear_fault(Component.CAMERA)  # plugged in again, but never initialised
+    c.capture()
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.fault.source == "camera" and status.fault.kind == "missing"
+    assert status.reason_text == "Störung Kamera: keine Antwort"
+    (event,) = [e for e in rig.db.list_events(kind=EventKind.FAULT) if e.details.get("state")]
+    assert event.details["fault"]["source"] == "camera"
+
+    world.clear_fault(Component.CAMERA)
+    c.acknowledge()
+    status = rig.wait()
+    assert status.state is State.IDLE and status.hardware_faults == ()
+    world.scene = ObjectScene(((FAR_TARGET, 1.0),), 0.5)
+    c.capture()
+    assert rig.wait().state is State.SELECT
+
+
+@pytest.mark.parametrize("back_again", [False, True])
+def test_sensor_missing_at_start_surfaces_as_a_sensor_fault_before_any_pump(rigs, back_again):
+    rig = started_without(rigs, Component.SENSOR)
+    c, world = rig.controller, rig.hw.world
+    if back_again:
+        world.clear_fault(Component.SENSOR)
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.fault.source == "sensor"
+    assert status.reason_text == "Störung Farbsensor: keine Antwort"
+    assert world.total_volume() == 0.0
+
+    world.clear_fault(Component.SENSOR)
+    c.acknowledge()
+    assert rig.wait().hardware_faults == ()
+    start_far_mix(rig)
+    assert rig.wait().state is State.DONE

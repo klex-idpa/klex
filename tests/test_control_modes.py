@@ -136,6 +136,82 @@ def test_data_capture_follows_the_collection_plan_by_default(rigs):
     assert c.status().data_capture.steps_left_in_cup == len(plan[2])
 
 
+def test_measure_cup_measures_again_without_storing_anything(rigs):
+    # T05, T09
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    with pytest.raises(CommandError):
+        c.measure_cup()  # not outside data capture
+    c.start_data_capture(series="t05", random=True)
+    assert not c.status().allows(Command.MEASURE_CUP)  # the cup is empty
+    c.add_data_point(RECIPE)
+    first = rig.wait()
+    assert first.allows(Command.MEASURE_CUP)
+    stored = rig.db.list_data_points()
+    truth = world.cup_volumes()
+    rig.states.clear()
+
+    # T05: the same mix again, straight from where data capture waits.
+    c.measure_cup()
+    again = rig.wait()
+    assert rig.states == [State.IDLE, State.MEASURE, State.IDLE]
+    assert again.mode is Mode.DATA_CAPTURE and again.cup_ml == first.cup_ml
+    assert again.last_measurement != first.last_measurement  # a new measurement
+    assert (
+        again.last_measurement.delta_e(first.last_measurement) < rig.settings.sensor.repeat_delta_e
+    )
+    assert len(again.last_channels) == 10 and again.last_channels != first.last_channels
+    assert not world.stirrer_turning() and not rig.hw.sensor.led_is_on()
+
+    # T09: stir longer, settle, measure.
+    stirred = []
+    rig.on_state(State.STIR, lambda: stirred.append(rig.hw.clock.now()))
+    rig.on_state(State.MEASURE, lambda: stirred.append(rig.hw.clock.now()))
+    rig.states.clear()
+    extra = rig.settings.stirring.extra_stir_time_s
+    c.measure_cup(extra_stir_s=extra)
+    after = rig.wait()
+    assert rig.states == [State.IDLE, State.DOSE, State.STIR, State.MEASURE, State.IDLE]
+    assert stirred[1] - stirred[0] == pytest.approx(extra + rig.settings.stirring.settle_time_s)
+    assert after.last_measurement.delta_e(again.last_measurement) < (
+        rig.settings.stirring.extra_stir_delta_e
+    )
+
+    # Nothing was dosed and nothing was stored.
+    assert world.cup_volumes() == pytest.approx(truth, abs=1e-9) and after.cup_ml == first.cup_ml
+    assert rig.db.list_data_points() == stored
+    assert after.data_capture.points_in_cup == 1
+    for bad in (-1.0, float("nan"), "lang"):
+        with pytest.raises(CommandError):
+            c.measure_cup(bad)
+    assert after.allows(Command.ADD_DATA_POINT)
+
+
+def test_measure_cup_stops_like_any_other_flow(rigs):
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    c.start_data_capture(series="halt", random=True)
+    c.add_data_point(RECIPE)
+    rig.wait()
+    rig.on_state(State.STIR, lambda: rig.hw.clock.call_later(3.0, world.press_estop))
+    c.measure_cup(extra_stir_s=20.0)
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.EMERGENCY_STOP
+    assert not world.stirrer_turning() and not rig.hw.stirrer.is_armed()
+    world.release_estop()
+    rig.wait()
+    c.acknowledge()
+    assert rig.wait().state is State.IDLE
+
+    # Not offered while a cup change is pending.
+    world.empty_cup()
+    c.start_data_capture(series="voll")
+    while c.status().prompt is None:
+        c.add_data_point()
+        rig.wait()
+    assert not c.status().allows(Command.MEASURE_CUP)
+
+
 # Model (F20, F24) ----------------------------------------------------------------
 
 
