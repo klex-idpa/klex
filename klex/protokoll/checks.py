@@ -426,6 +426,7 @@ def t04(bench: Bench, e: Entry) -> None:
         )
     e.table("Felder der Referenz", report.rows())
     e.fact("Referenz", f"{c.card.name}, {way}")
+    e.fact("Sollwerte angegeben für", c.card.stated_for)
     e.fact("Aufnahmen pro Feld", report.captures)
     e.fact("Mittlere Abweichung vom Sollwert", f"Delta E {report.mean_deviation_delta_e:.2f}")
     e.fact("Restabweichung der Kamerakalibrierung", f"Delta E {calibration.residual_delta_e:.2f}")

@@ -150,6 +150,7 @@ Bei jeder Störung hält das Gerät sicher an: Pumpen und Rührer aus, Zustand A
 | Störung Pumpen: keine Antwort | Pumpenansteuerung (PCA9685) nicht verbunden | Kabel prüfen |
 | Störung: Pumpenlauf unerwartet beendet | eine Pumpe wurde angehalten, ohne dass die Software es veranlasst hat | Versorgung der Pumpen und Not-Aus prüfen |
 | Störung Rührer | Schaltausgang des Rührers nicht ansprechbar | Kabel prüfen |
+| **(Platz für die Meldung «Ausgang lässt sich nicht abschalten», Text folgt)** | eine Pumpe oder der Rührer lässt sich von der Software nicht ausschalten. Das Verhalten wird gerade geändert: Das Gerät bleibt im Zustand Abbruch und fordert auf, den Not-Aus zu drücken | **Not-Aus drücken.** Der genaue Wortlaut der Meldung und das Vorgehen danach werden hier nachgetragen |
 | Störung Not-Aus-Eingang | der Eingang ist nicht lesbar | Gerät neu starten; bleibt es, Verkabelung prüfen |
 | Störung: Verbindung zum Dashboard verloren | während eines Ablaufs länger als 5 s kein Dashboard verbunden | Laptop wieder mit dem WLAN `kleX` verbinden, Dashboard öffnen, quittieren |
 | Störung: Interner Fehler der Steuerung | Fehler in der Software | quittieren; Zeitpunkt notieren und die Meldungen sichern (Abschnitt 10) |

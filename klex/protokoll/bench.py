@@ -200,7 +200,7 @@ class Bench:
         frame could show. With a grid card it depends on how the active
         calibration was made, which its note in the database tells.
         """
-        if self.controller.card.rows == 1:
+        if self.controller.card.is_list:
             return True
         record = self.db.latest_calibration(CalibrationKind.CAMERA)
         return record is not None and "single patches" in record.note

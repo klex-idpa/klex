@@ -41,7 +41,7 @@ Jede Kalibrierung wird mit Datum gespeichert. Die neueste gilt, die älteren ble
    - `.venv/bin/python tools/kameratest.py` mit dem hellsten Farbfeld des Fächers (Weiss) am Messort in der Fotobox: Es darf in keinem Kanal über etwa 240 liegen, das Bild muss scharf sein. Sonst `camera.exposure_us`, `camera.colour_gains`, `camera.lens_position` anpassen. Das gespeicherte Bild (`kameratest.png`) wird in Abschnitt 2 noch einmal gebraucht, um den Messort einzustellen.
 
    Jede spätere Änderung an diesen Werten macht die Schritte 2 und 3 ungültig.
-6. **Rührer einstellen (noch zu bestätigen, das Bauteil ist noch nicht da).** Vorgesehen ist ein gekaufter Magnetrührer für 5 V mit Drehknopf, den ein Relais schaltet. Den Drehknopf einmal so einstellen, dass der Rührfisch bei 50 ml und bei 100 ml sicher mitläuft und nichts spritzt. Stellung markieren und danach nicht mehr anfassen. Mit `.venv/bin/python tools/ruehrertest.py` messen, wie lange der Rührer bis zur vollen Drehzahl braucht und wie lange er nach dem Abschalten ausläuft. Daraus die Zeiten in `data/klex.toml` setzen: `stirring.stir_time_s` = Anlaufzeit plus Mischzeit, `stirring.settle_time_s` = Auslaufzeit plus Beruhigung der Oberfläche. Die Standardwerte (10 s und 3 s) sind Annahmen.
+6. **Rührer einstellen (noch zu bestätigen, das Bauteil ist noch nicht da).** Gewählt ist der Mini-Magnetrührer MIN-1 (5 V, mit Drehknopf) mit einem PTFE-Rührfisch 6 x 30 mm, den ein Relaismodul schaltet. Immer denselben Rührfisch verwenden. Den Drehknopf einmal so einstellen, dass der Rührfisch bei 50 ml und bei 100 ml sicher mitläuft und nichts spritzt. Stellung markieren und danach nicht mehr anfassen. Mit `.venv/bin/python tools/ruehrertest.py` messen, wie lange der Rührer bis zur vollen Drehzahl braucht und wie lange er nach dem Abschalten ausläuft. Daraus die Zeiten in `data/klex.toml` setzen: `stirring.stir_time_s` = Anlaufzeit plus Mischzeit, `stirring.settle_time_s` = Auslaufzeit plus Beruhigung der Oberfläche. Die Standardwerte (10 s und 3 s) sind Annahmen.
 
 7. **Beleuchtung der Fotobox prüfen.** Die Software schaltet und prüft sie nicht; sie nimmt an, dass das Licht mit der Versorgung an ist. Die Kamerakalibrierung gilt nur, solange dieses Licht gleich bleibt (Q02). Ein ausgeschaltetes oder schwächeres Licht zeigt sich nur als dunkle Bilder und falsche Farben, nicht als Störung.
 
@@ -100,6 +100,8 @@ Nur Grautöne oder nur ähnliche Farben genügen nicht, auch wenn es sieben sind
   "name": "RAL-Fächer der Schule (Produkt und Ausgabe hier eintragen)",
   "rows": 1,
   "columns": 3,
+  "illuminant": "D65",
+  "observer": "10",
   "patches": [
     {"name": "RAL 0000 Beispiel Weiss", "lab": [95.0, 0.0, 2.0]},
     {"name": "RAL 0000 Beispiel Grau",  "lab": [55.0, 0.0, 0.0]},
@@ -114,8 +116,10 @@ Die drei Einträge zeigen nur die Form. Die Zahlen sind **Beispielzahlen, keine 
 |---|---|
 | `name` | Name der Referenz. Er wird mit jeder Kamerakalibrierung gespeichert und steht im Testprotokoll |
 | `rows`, `columns` | für einen Fächer 1 und die Anzahl der Felder. `rows` mal `columns` muss die Anzahl der Einträge in `patches` ergeben, sonst startet die Software nicht |
+| `illuminant` | Lichtart, für die die Quelle die Werte angibt: `"D65"` oder `"D50"`. Fehlt die Angabe, gilt D65. Werte für D50 rechnet die Software beim Lesen auf D65 um |
+| `observer` | Beobachter, für den die Quelle die Werte angibt: `"2"` oder `"10"` (Grad). Fehlt die Angabe, gilt 2. **So eintragen, wie es in der Quelle steht**; im Beispiel steht 10, weil RAL-Werte in der Regel so angegeben sind. Die Software rechnet den Beobachter nicht um, sie merkt ihn sich nur |
 | `patches[].name` | Bezeichnung, wie sie auf dem Streifen steht (Nummer und Name). Diesen Text zeigt das Gerät, wenn es das nächste Feld verlangt |
-| `patches[].lab` | Sollwert als L, a, b mit Dezimalpunkt |
+| `patches[].lab` | Sollwert als L, a, b mit Dezimalpunkt, genau wie in der Quelle, ohne eigene Umrechnung |
 
 So trägt das Team die Werte ein:
 
@@ -133,12 +137,12 @@ So trägt das Team die Werte ein:
    .venv/bin/python -c "from klex.config import load_settings; from klex.color import load_reference_card; c = load_reference_card(load_settings()); print(c.name, len(c.patches))"
    ```
 
-   Erwartet: der Name und die Anzahl der Felder. Ein Tippfehler in der Datei erscheint hier als Fehlermeldung.
+   Erwartet: der Name und die Anzahl der Felder. Wofür die Werte gelten, zeigt `print(c.stated_for)` an derselben Stelle, zum Beispiel `D65, 10°`; so steht es auch im Eintrag von T04. Ein Tippfehler in der Datei erscheint hier als Fehlermeldung.
 5. Die Datei auch in den Projektordner legen. Sie ist Teil der täglichen Sicherung.
 
 **Was die Werte bedeuten, und was nicht.**
 
-- RAL-Werte sind in der Regel für die Lichtart D65 und den **10-Grad-Beobachter** angegeben. kleX rechnet überall mit D65 und dem **2-Grad-Beobachter** (wie sRGB). Die beiden lassen sich ohne die Spektren der Farbfelder nicht ineinander umrechnen. Die Werte werden deshalb so eingetragen, wie die Quelle sie nennt, und die Quelle wird oben notiert.
+- RAL-Werte sind in der Regel für die Lichtart D65 und den **10-Grad-Beobachter** angegeben (in der Datei: `"illuminant": "D65", "observer": "10"`, von der Software als `D65, 10°` angezeigt). kleX rechnet überall mit D65 und dem **2-Grad-Beobachter** (wie sRGB). Die beiden Beobachter lassen sich ohne die Spektren der Farbfelder nicht ineinander umrechnen. Die Werte werden deshalb so eingetragen, wie die Quelle sie nennt, mit Lichtart und Beobachter, und die Quelle wird oben notiert.
 - Für das Mischen ist das kein Fehler: Kamera und Sensor lernen dieselben Zahlen vom selben Fächer. Was die Kamera erfasst und was der Sensor in der Mischung misst, liegt auf derselben Skala.
 - Eine direkt eingegebene Zielfarbe (Hex, RGB oder CIELAB, F13) liegt dagegen auf der Skala des 2-Grad-Beobachters und damit leicht neben der Skala des Fächers. Die Abweichung ist klein gegenüber dem Grenzwert der Mischung, aber sie ist da (`docs/abweichungen.md`).
 - Gedruckte Farbfelder weichen etwas vom Nennwert ab und bleichen mit den Jahren aus. Den Fächer geschlossen und dunkel lagern, die Felder nicht mit den Fingern anfassen.

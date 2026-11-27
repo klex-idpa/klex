@@ -1,10 +1,12 @@
 # Installation: von der leeren SD-Karte zum laufenden Gerät
 
-Diese Anleitung führt in sieben Schritten zum betriebsbereiten kleX. Sie gilt für den Raspberry Pi 5 (8 GB) mit dem aktuellen Raspberry Pi OS (64 Bit, Debian 13 «Trixie», Python 3.13).
+Diese Anleitung führt in sieben Schritten zum betriebsbereiten kleX. Sie gilt für den Raspberry Pi 5 (8 GB) mit dem aktuellen Raspberry Pi OS (64 Bit, Debian 13 «Trixie», Python 3.13). Am Gerät des Teams bestätigt: Raspberry Pi 5 Model B Rev 1.1, Debian 13 (trixie), Python 3.13.5.
+
+Wo in dieser Anleitung `<Benutzer>` steht, ist der Benutzername gemeint, der beim Schreiben der SD-Karte gewählt wurde. Die Software setzt keinen bestimmten Namen voraus: `install.sh` richtet den Dienst für den Benutzer ein, der das Skript ausführt.
 
 Zeitbedarf: etwa eine Stunde für die Software, ein halber Tag für Inbetriebnahme und erste Kalibrierung.
 
-> **Stand.** Die Skripte und Treiber sind ohne Pi geschrieben und nur gegen nachgebildete Hardware getestet. Abschnitt 8 listet, was am echten Gerät noch zu bestätigen ist. Bitte dort abhaken.
+> **Stand.** Die Skripte und Treiber sind ohne Pi geschrieben und gegen nachgebildete Hardware getestet. Am Pi des Teams sind bisher nur das System (Modell, Betriebssystem, Python) und das Einschalten von I2C bestätigt. Abschnitt 8 listet, was am echten Gerät noch zu bestätigen ist. Bitte dort abhaken.
 
 ## 1. SD-Karte schreiben
 
@@ -29,7 +31,7 @@ Die Pins unten sind die Standardwerte der Software (`settings.wiring`). Wird and
 | | SDA | GPIO 2 | 3 |
 | | SCL | GPIO 3 | 5 |
 | | GND | GND | 6 |
-| Display (ST7789) | VCC | 3,3 V | 17 |
+| Display (DFRobot DFR0649, ST7789) | VCC | 3,3 V | 17 |
 | | GND | GND | 20 |
 | | DIN / SDA (MOSI) | GPIO 10 | 19 |
 | | CLK / SCL (SCLK) | GPIO 11 | 23 |
@@ -37,25 +39,26 @@ Die Pins unten sind die Standardwerte der Software (`settings.wiring`). Wird and
 | | DC | GPIO 25 | 22 |
 | | RST | GPIO 24 | 18 |
 | | BL | GPIO 18 | 12 |
-| Not-Aus, Meldekontakt (Öffner) | Kontakt 1 | GPIO 27 | 13 |
+| Not-Aus (DFRobot FIT0156), Meldekontakt (Öffner) | Kontakt 1 | GPIO 27 | 13 |
 | | Kontakt 2 | GND | 14 |
-| Rührer, Schaltsignal | Eingang des Relaismoduls (oder Gate eines MOSFET) | GPIO 17 | 11 |
+| Rührer, Schaltsignal | Signaleingang des Relaismoduls (DFRobot DFR0251) | GPIO 17 | 11 |
 | Kamera | Flachbandkabel | Anschluss CAM/DISP 0 oder 1 | |
 
 Hinweise:
 
-- **Not-Aus.** Der Meldekontakt muss ein **Öffner** sein: im Normalzustand geschlossen nach GND, gedrückt offen. Nur so liest sich auch ein abgerissenes Kabel als «gedrückt». Der zweite Pol des Tasters trennt die 5 V von Pumpen und Rührplatte (F60).
-- **Rührer (noch zu bestätigen, das Bauteil ist noch nicht da).** Vorgesehen ist ein gekaufter Magnetrührer für 5 V (etwa 1 A) mit Drehknopf für die Drehzahl. Er wird aus der 5-V-Versorgung der Pumpen gespeist, **hinter** dem Not-Aus, und von einem Relaismodul geschaltet. Der Pi gibt nur das Schaltsignal mit 3,3 V: ein mit HIGH (`wiring.stirrer_active_high = true`, Standard). Am Eingang des Relaismoduls gehört ein Pull-down-Widerstand, damit der Rührer beim Einschalten des Pi aus bleibt. Vor dem Kauf oder Einbau prüfen:
-  - Schaltet das Relaismodul mit 3,3 V am Eingang sicher **ein mit HIGH**, und fällt es bei LOW ab? Viele günstige Relaisplatinen schalten mit LOW ein. Die sind hier falsch: Solange der Pi hochfährt, ist der Pin noch nicht gesetzt, und der Rührer würde laufen.
-  - Läuft der Rührer **von selbst mit derselben Drehzahl wieder an**, wenn die 5 V zurückkommen? Die Software schaltet ihn nur über die Versorgung ein und aus. Ein Rührer, der nach dem Einschalten einen Tastendruck braucht, ist nicht brauchbar.
+- **Not-Aus (DFRobot FIT0156, 22 mm, zwei Kontaktblöcke; noch zu bestätigen, das Bauteil ist noch nicht da).** Der Meldekontakt muss ein **Öffner** sein: im Normalzustand geschlossen nach GND, gedrückt offen. Nur so liest sich auch ein abgerissenes Kabel als «gedrückt». Der zweite Kontaktblock trennt die 5 V von Pumpen und Rührer (F60). **Vor dem Anschliessen mit dem Multimeter prüfen, welcher der beiden Blöcke beim Drücken öffnet und welcher schliesst** (Durchgangsprüfung, entriegelt und gedrückt). Der Block, der die 5 V trennt, muss beim Drücken öffnen. Hat der Taster für den Meldekontakt nur einen Schliesser, lässt sich die Polung umstellen (`wiring.estop_pressed_is_high = false`); ein abgerissenes Kabel liest sich dann aber als «nicht gedrückt», und die Störung des Eingangs fällt nicht mehr auf. Der Öffner ist deshalb die richtige Wahl.
+- **Rührer (noch zu bestätigen, die Bauteile sind noch nicht da).** Gewählt sind der Mini-Magnetrührer MIN-1 (CitySun S83121, 5 V, 1 A, Drehknopf für die Drehzahl) mit PTFE-Rührfischen 6 x 30 mm und das Relaismodul DFRobot Gravity DFR0251 (16 A). Der Rührer wird aus der 5-V-Versorgung der Pumpen gespeist, **hinter** dem Not-Aus, und vom Relais geschaltet. Der Pi gibt nur das Schaltsignal an GPIO 17: ein mit HIGH (`wiring.stirrer_active_high = true`, Standard). Laut Hersteller schaltet das Modul ab 3,0 V am Eingang mit HIGH ein, hat einen Pull-down von 100 kOhm und ist beim Einschalten der Versorgung aus. Das passt: Solange der Pi hochfährt, ist der Pin nicht gesetzt, und der Rührer bleibt aus. Ein anderes Relaismodul muss dieselben drei Eigenschaften haben; viele günstige Relaisplatinen schalten mit LOW ein und sind hier falsch. Am Gerät zu prüfen:
+  - Das Relais zieht mit den 3,3 V des Pi sicher an und fällt bei LOW ab. (`ruehrertest.py`)
+  - Der Rührer bleibt beim Einschalten und Hochfahren des Pi aus.
+  - Der Rührer läuft **von selbst mit derselben Drehzahl wieder an**, wenn die 5 V zurückkommen. Die Software schaltet ihn nur über die Versorgung ein und aus.
   - Der Drehknopf wird einmal eingestellt und nach der Kalibrierung nicht mehr angefasst (`docs/kalibrierung.md`, Abschnitt 0).
 - **Kamera.** Der Pi 5 hat den schmalen 22-poligen Anschluss. Das Camera Module 3 braucht dafür das Kabel «Raspberry Pi 5 Camera Cable» (22 auf 15 Pole).
-- **Beleuchtung der Fotobox.** Die Software schaltet und prüft sie nicht. Sie muss mit der Versorgung des Geräts an sein und immer gleich hell bleiben: Die Kamerakalibrierung gilt nur für dieses Licht (Q02). Ein Licht, das aus ist, zeigt sich nur als dunkles Bild, nicht als Störung.
-- **Display.** Das genaue Modul ist noch nicht bekannt. Angenommen ist ein ST7789 mit 240 x 240 Bildpunkten.
+- **Beleuchtung der Fotobox (noch zu bestätigen).** Gewählt ist ein LED-Streifen für 5 V mit USB-Stecker, neutralweiss, dimmbar, ohne Angabe des CRI. Er steckt an einem USB-Anschluss des Pi und hängt **nicht** hinter dem Not-Aus: Er leuchtet, solange der Pi Strom hat. Immer mit voller Helligkeit betreiben und den Dimmer danach nicht mehr anfassen. Am Gerät zu prüfen: dass der Streifen nach dem Aus- und Einschalten **von selbst** mit voller Helligkeit wieder leuchtet (manche Dimmer starten aus oder gedimmt). Die Software schaltet und prüft das Licht nicht. Die Kamerakalibrierung gilt nur für dieses Licht in dieser Helligkeit (Q02); ein Licht, das aus ist, zeigt sich nur als dunkles Bild, nicht als Störung.
+- **Display (noch zu bestätigen).** Gewählt ist das DFRobot DFR0649: 1,54 Zoll, 240 x 240, ST7789, SPI, mit CS-Anschluss. Das entspricht den Standardwerten der Software (SPI-Modus 0, CS an CE0).
 
 ## 3. Software installieren
 
-Am Pi anmelden (`ssh benutzer@klex.local`), dann:
+Am Pi anmelden (`ssh <Benutzer>@klex.local`), dann:
 
 ```bash
 sudo apt update && sudo apt install -y git
@@ -67,15 +70,17 @@ sudo reboot
 
 Das Repository ist privat: Für `git clone` braucht der Pi einen Zugang (Deploy-Key oder persönliches Token).
 
-`install.sh` installiert die Systempakete (picamera2, smbus2, gpiozero, lgpio, spidev), schaltet I2C und SPI ein, legt die Python-Umgebung an, richtet den Dienst `klex` und die tägliche Datensicherung ein. Das Skript kann beliebig oft wiederholt werden.
+Auf einem frischen System ist I2C ausgeschaltet (am Gerät des Teams so gesehen); `python3-smbus2` ist schon vorhanden. `install.sh` installiert die Systempakete (picamera2, smbus2, gpiozero, lgpio, spidev), schaltet I2C und SPI ein (`sudo raspi-config nonint do_i2c 0`; `/dev/i2c-1` erschien am Gerät des Teams danach ohne Neustart, einmal beobachtet), legt die Python-Umgebung an, richtet den Dienst `klex` und die tägliche Datensicherung ein. Das Skript kann beliebig oft wiederholt werden.
 
 Nach dem Neustart prüfen:
 
 ```bash
-i2cdetect -y 1                 # erwartet: 39 (Farbsensor), 40 und 70 (PCA9685)
+/usr/sbin/i2cdetect -y 1       # erwartet: 39 (Farbsensor), 40 und 70 (PCA9685)
 .venv/bin/python -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info())"   # erwartet: imx708
 systemctl status klex          # Dienst läuft
 ```
+
+`i2cdetect` liegt in `/usr/sbin` und ist für einen normalen Benutzer nicht im Suchpfad (am Gerät des Teams: «command not found»), deshalb der volle Pfad. Ohne angeschlossene Bauteile zeigt der Scan nur `--`, und `global_camera_info()` gibt `[]` zurück.
 
 ## 4. Inbetriebnahme: jede Komponente einzeln
 
@@ -214,7 +219,7 @@ Dashboard und Statusdisplay zeigen eine Störung auf Deutsch («Störung Farbsen
 
 | Anzeige (Dashboard) | Technische Meldung | Ursache und Abhilfe |
 |---|---|---|
-| Störung Pumpen: keine Antwort | `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `i2cdetect -y 1` |
+| Störung Pumpen: keine Antwort | `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `/usr/sbin/i2cdetect -y 1` |
 | Störung Farbsensor: keine Antwort | `sensor: missing` | AS7341 antwortet nicht: Kabel, Adresse 0x39 |
 | Störung Farbsensor: fehlerhafte Antwort | `sensor: io (AS7341 saturated ...)` | zu hell: `sensor.gain` oder `sensor.led_current_ma` senken |
 | Störung Kamera: keine Antwort | `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` (falls installiert) zeigt, ob das System die Kamera sieht |
@@ -244,14 +249,14 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 
 **Rührer**
 
-- [ ] Wie die Rührplatte geschaltet wird, ist im Pflichtenheft offen. Vorgesehen ist ein Magnetrührer für 5 V mit Drehknopf, geschaltet von einem Relaismodul an GPIO 17 (ein mit HIGH). Bauteil und Polung (`stirrer_active_high`) bestätigen.
+- [ ] Rührer MIN-1 und Relaismodul DFR0251 an GPIO 17 (ein mit HIGH): Das Relais zieht mit 3,3 V an, die Polung (`stirrer_active_high`) stimmt.
 - [ ] Der Rührer läuft von selbst mit derselben Drehzahl wieder an, wenn die 5 V zurückkommen. (`ruehrertest.py --seconds 10 --repeat 3`)
 - [ ] Anlauf- und Auslaufzeit gemessen, `stirring.stir_time_s` und `settle_time_s` danach gesetzt.
 - [ ] Der Rührer bleibt beim Einschalten und Hochfahren des Pi aus.
 
 **Not-Aus**
 
-- [ ] Der Meldekontakt ist ein Öffner nach GND an GPIO 27. Kabel abziehen liest sich als «gedrückt». (`notaustest.py`)
+- [ ] Not-Aus FIT0156: mit dem Multimeter bestimmt, welcher Kontaktblock öffnet. Der Meldekontakt ist ein Öffner nach GND an GPIO 27. Kabel abziehen liest sich als «gedrückt». (`notaustest.py`)
 
 **Farbsensor (AS7341)**
 
@@ -264,19 +269,22 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 - [ ] Alle Controls aus Kapitel 8 der Schnittstellen werden auf dem Pi 5 angenommen, `AfMode` als Zahl 0 genügt. (`kameratest.py`: keine Fehlermeldung, keine «ABWEICHUNG»)
 - [ ] Rot ist rot: Format «BGR888» liefert R, G, B. (`kameratest.py`, etwas Rotes ins Bild halten)
 - [ ] Drei Bilder derselben Szene sind gleich: keine Automatik mehr aktiv, auch nicht die nachgeführte Randabschattung (`rpi.alsc`, `n_iter = 0`).
-- [ ] Die Abstimmungsdatei heisst auf dem Pi `imx708.json` (bei der Weitwinkel-Variante `imx708_wide.json`).
+- [x] Die Abstimmungsdateien liegen unter `/usr/share/libcamera/ipa/rpi/pisp/`: `imx708.json`, `imx708_wide.json` und die beiden `_noir`-Varianten (`ls /usr/share/libcamera/ipa/rpi/pisp/imx708*.json`). Welche gilt, hängt vom Kameramodul ab; die Kamera war noch nicht angeschlossen (`Picamera2.global_camera_info()` ergab `[]`).
 
 **Display**
 
-- [ ] Das Modul ist ein ST7789 mit 240 x 240. Farben, Lage und Drehung stimmen; sonst `display_invert`, Offsets, `display_rotation`, `display_spi_mode`. (`displaytest.py`)
+- [ ] Das Display DFR0649 (ST7789, 240 x 240, mit CS) zeigt Farben, Lage und Drehung richtig; sonst `display_invert`, Offsets, `display_rotation`, `display_spi_mode`. (`displaytest.py`)
 - [ ] Pins DC 25, RST 24, BL 18 und Pegel der Hintergrundbeleuchtung.
 
 **System**
 
-- [ ] `./deploy/install.sh` läuft auf dem frischen System durch; `raspi-config nonint do_i2c 0` und `do_spi 0` schalten die Busse ein.
-- [ ] Die Python-Umgebung mit Systempaketen funktioniert: picamera2 aus apt arbeitet mit dem numpy aus der Umgebung zusammen.
+- [x] System: Raspberry Pi 5 Model B Rev 1.1, Debian 13 (trixie), Kernel 6.18.50+rpt-rpi-2712, Python 3.13.5 (`cat /proc/device-tree/model`, `grep PRETTY /etc/os-release`, `uname -r`, `/usr/bin/python3 --version`).
+- [x] `sudo raspi-config nonint do_i2c 0` schaltet I2C ein; `/dev/i2c-1` erschien ohne Neustart (einmal beobachtet). `python3-smbus2` ist auf dem frischen System vorhanden. Nach der Installation sind I2C und SPI an (`sudo raspi-config nonint get_i2c` und `get_spi` ergeben `0`), `/dev/i2c-1`, `/dev/spidev0.0` und `/dev/spidev0.1` sind da (`ls -la /dev/i2c-* /dev/spidev*`).
+- [x] `./deploy/install.sh` ist auf dem Gerät des Teams durchgelaufen: Dienst und Sicherung sind eingerichtet (`systemctl is-enabled klex.service klex-backup.timer` ergibt zweimal `enabled`), der Benutzer ist in den Gruppen `gpio`, `i2c`, `spi` und `video` (`id`).
+- [x] Systempakete: python3-picamera2 0.3.39, python3-libcamera 0.7.2, python3-smbus2 0.4.3, python3-gpiozero 2.0.1, python3-lgpio 0.2.2, python3-spidev 3.6, i2c-tools 4.4 (`dpkg-query -W python3-picamera2 ...`). uv 0.13.10 liegt in `~/.local/bin` (`~/.local/bin/uv --version`).
+- [x] Die Python-Umgebung sitzt auf dem Python des Systems mit seinen Paketen (`head -5 ~/klex/.venv/pyvenv.cfg`: `home = /usr/bin`, `version_info = 3.13.5`, `include-system-site-packages = true`), und alle Treiberbibliotheken lassen sich zusammen mit numpy und OpenCV laden (`.venv/bin/python -c "import picamera2, smbus2, gpiozero, lgpio, spidev, cv2, numpy, klex"`). Ob picamera2 mit diesem numpy ein Bild liefert, zeigt erst `kameratest.py` mit angeschlossener Kamera.
 - [ ] `./deploy/wlan-ap.sh`: Das WLAN `kleX` erscheint, der Laptop erhält eine Adresse, das Dashboard ist unter `http://10.42.0.1` (Port 80) erreichbar, auch nach einem Neustart (T13).
 - [ ] Der Dienst darf Port 80 öffnen. Sonst gilt als Ausweg `http://10.42.0.1:8000`: in `/etc/systemd/system/klex.service` die Zeile `Environment=KLEX_PORT=80` entfernen, `sudo systemctl daemon-reload`, `sudo systemctl restart klex`.
-- [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04).
-- [ ] Die Beleuchtung der Fotobox ist mit der Versorgung an und bleibt gleich hell.
-- [ ] Die Sicherung läuft: Nach zehn Minuten liegt ein Archiv in `~/klex-backup/`.
+- [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04). Stand: eingerichtet und aktiviert, seit der Installation aber noch nie gestartet, weil der Pi seither nicht neu gestartet wurde (`systemctl show klex.service -p ActiveState`: `inactive`, `journalctl -u klex`: keine Einträge). Der Dienst trägt `KLEX_PORT=80` und `AmbientCapabilities=CAP_NET_BIND_SERVICE` (`grep -E '^(Environment|AmbientCap)' /etc/systemd/system/klex.service`).
+- [ ] Der LED-Streifen der Fotobox leuchtet nach dem Einschalten von selbst mit voller Helligkeit und bleibt gleich hell.
+- [x] Die Sicherung läuft: Der Zeitgeber ist aktiv, das erste Archiv `klex-backup_2026-11-27_181857.tar.gz` liegt in `~/klex-backup/` (`systemctl list-timers klex-backup.timer`, `ls ~/klex-backup`). Weil `data/` noch leer ist, enthält es erst die Softwareversion und die Meldungen des Diensts (`tar -tzf ...`).

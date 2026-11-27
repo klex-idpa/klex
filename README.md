@@ -372,7 +372,7 @@ Die Tests benutzen nur die Befehle der Steuerung, wie das Dashboard. Wo ein Mens
 
 ## 11. Verwendete Bibliotheken (Quellenverzeichnis, Fremdleistung)
 
-Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die folgenden Bibliotheken. Die Versionen der ersten Tabelle sind die in `uv.lock` festgehaltenen; auf dem Pi kommen die Bibliotheken der zweiten Tabelle aus den Paketen von Raspberry Pi OS, ihre Version zeigt dort `apt list --installed`.
+Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die folgenden Bibliotheken. Die Versionen der ersten Tabelle sind die in `uv.lock` festgehaltenen; auf dem Pi kommen die Bibliotheken der zweiten Tabelle aus den Paketen von Raspberry Pi OS; Versionen und Lizenzen sind am Gerät gelesen (`dpkg-query -W` und `/usr/share/doc/<Paket>/copyright`, «Expat» dort ist die MIT-Lizenz). `pyproject.toml` nennt für sie im Extra `hw` nur Mindestversionen.
 
 **Laufzeit, auf jedem Rechner (`pyproject.toml`, `dependencies`)**
 
@@ -390,11 +390,11 @@ Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die 
 
 **Laufzeit, nur auf dem Raspberry Pi (`pyproject.toml`, Extra `hw`, und apt)**
 
-| Bibliothek | Mindestversion | Lizenz | Wofür |
+| Bibliothek | Version auf dem Pi des Teams | Lizenz | Wofür |
 |---|---|---|---|
-| picamera2 | aus apt | BSD-2-Clause | Kamera |
-| smbus2 | 0.4 | MIT | I2C: PCA9685 und AS7341 |
-| gpiozero | 2.0 | BSD-3-Clause | GPIO: Not-Aus, Rührer, Display-Leitungen |
+| picamera2 (mit libcamera 0.7.2) | 0.3.39 | BSD-2-Clause | Kamera |
+| smbus2 | 0.4.3 | MIT | I2C: PCA9685 und AS7341 |
+| gpiozero | 2.0.1 | BSD-3-Clause | GPIO: Not-Aus, Rührer, Display-Leitungen |
 | lgpio | 0.2.2 | Unlicense (gemeinfrei) | GPIO-Zugriff auf dem Pi 5, von gpiozero benutzt |
 | spidev | 3.6 | MIT | SPI: Statusdisplay |
 
