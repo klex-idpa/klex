@@ -76,6 +76,10 @@ log = logging.getLogger(__name__)
 
 StatusListener = Callable[[Status], None]
 
+ACTUATORS = (Component.PUMPS, Component.STIRRER)
+"""The parts that move something. A fault of one of them means its output may
+still be on (F63): the hardware interface has no way to say more than that."""
+
 ACTUATOR_PARTS = (Component.PUMPS, Component.STIRRER, Component.SENSOR, Component.ESTOP)
 """What has to answer before a flow may dose (F63)."""
 
@@ -166,6 +170,11 @@ class Core:
         # The same faults as the hardware reported them. A part listed here was
         # not initialised and stays unusable until the next acknowledge.
         self._uninitialised: tuple[Fault, ...] = ()
+        # Actuators that cannot be relied on to be off. Cleared only by an
+        # acknowledge after which both initialise and check are clean.
+        self._unsafe: tuple[Component, ...] = ()
+        self._ack_refusal: str | None = None
+        self._cup_uncertain = False
         self._clear_run()
 
     # Life cycle -------------------------------------------------------------
@@ -198,6 +207,10 @@ class Core:
             self._watchdog.start()
         self._publish()
 
+        for fault in faults:
+            if fault.component in ACTUATORS:
+                # Not Leerlauf with an actuator nobody controls: Abbruch.
+                self._trip_fault(fault)
         try:
             if self.hw.estop.is_pressed():
                 self._on_estop(True)
@@ -313,7 +326,21 @@ class Core:
                 pressed = False  # initialise() reports the unreadable input below
             if pressed:
                 raise CommandError("Der Not-Aus ist noch gedrückt.")
+            self._ack_refusal = None
             self._launch(self._job_acknowledge)
+        if threading.current_thread() is self._worker:
+            return  # called from a status listener: the result comes with the status
+        # Whether the actuators can be taken into use again only shows when the
+        # worker has tried. This command waits for that, so that a refusal
+        # reaches the caller as one, with its reason.
+        try:
+            self.wait_idle(timeout=30.0)
+        except TimeoutError:
+            return
+        with self._lock:
+            refusal = self._ack_refusal
+        if refusal is not None:
+            raise CommandError(refusal)
 
     def end_session(self) -> None:
         """Leave data capture or a calibration without saving anything more."""
@@ -328,9 +355,21 @@ class Core:
             # Pressed again between the command and now: stay in Abbruch.
             self.hw.safe_stop()
             return
+        stuck = self._actuators_at_fault((*faults, *self.hw.check()))
+        if stuck:
+            # Failed between the command and now: disarm again, stay in Abbruch.
+            self.hw.safe_stop()
+            self._note_unsafe(stuck)
+            with self._lock:
+                self._hw_faults = tuple(fault_info(f) for f in faults)
+                self._uninitialised = tuple(faults)
+                # Leerlauf would look idle while something may still be running.
+                self._ack_refusal = self._message = texts.acknowledge_refused(stuck)
+            return
         with self._lock:
             self._cancel.clear()
             self._end_session()
+            self._unsafe = ()
             self._hw_faults = tuple(fault_info(f) for f in faults)
             self._uninitialised = tuple(faults)
         self._log_event(EventKind.ACKNOWLEDGE, texts.ACKNOWLEDGED)
@@ -426,7 +465,36 @@ class Core:
 
     def _trip_fault(self, fault: Fault) -> None:
         info = fault_info(fault)
+        self._note_unsafe(self._actuators_at_fault((fault,)))
         self._trip(_StopRequest(EndReason.FAULT, info.message, info))
+
+    @staticmethod
+    def _actuators_at_fault(faults: Sequence[Fault]) -> tuple[Component, ...]:
+        return tuple(c for c in ACTUATORS if any(f.component is c for f in faults))
+
+    def _note_unsafe(self, components: Sequence[Component]) -> None:
+        """Remember actuators whose output may still be on, and say so once.
+
+        A pump among them makes the book of the cup worthless: what runs out
+        after a stop that failed is not known (F31).
+        """
+        with self._lock:
+            new = tuple(c for c in components if c not in self._unsafe)
+            if not new:
+                return
+            self._unsafe = tuple(c for c in ACTUATORS if c in (*self._unsafe, *new))
+            if Component.PUMPS in new:
+                self._cup_uncertain = True
+            alarm = texts.actuator_alarm(self._unsafe)
+            uncertain = self._cup_uncertain
+            run_id = self._run_id
+        message = f"{alarm} {texts.CUP_UNCERTAIN}." if uncertain else alarm
+        self._log_event(
+            EventKind.FAULT,
+            message,
+            run_id=run_id,
+            details={"unsafe_actuators": [c.value for c in new], "cup_uncertain": uncertain},
+        )
 
     def _on_estop(self, pressed: bool) -> None:
         with self._lock:
@@ -472,6 +540,9 @@ class Core:
     def _finalise_stop(self) -> None:
         """Book, log and show a stop. Worker thread only."""
         at = self.hw.clock.wall()
+        # safe_stop never raises, also when it could not switch off. Whether
+        # it could is only visible by asking the actuators afterwards.
+        self._note_unsafe(self._actuators_at_fault(self.hw.check()))
         with self._lock:
             request = self._stop
             if request is None:
@@ -540,6 +611,8 @@ class Core:
                 "cup_ml": self._cup,
                 "last_measurement": self._last_measurement,
                 "last_delta_e": self._last_delta_e,
+                "unsafe_actuators": [c.value for c in self._unsafe],
+                "cup_uncertain": self._cup_uncertain,
             }
         )
 
@@ -568,6 +641,7 @@ class Core:
         self._fault: FaultInfo | None = None
         self._prompt: Prompt | None = None
         self._message: str | None = None
+        self._cup_uncertain = False
 
     def _end_session(self) -> None:
         """Back to Leerlauf with nothing selected. Lock held."""
@@ -600,9 +674,13 @@ class Core:
             history=self._history,
             run_id=self._run_id,
             end_reason=self._end_reason,
-            reason_text=self._reason_text,
+            # In Abbruch the instruction to the user outranks the cause.
+            reason_text=self._alarm_text() or self._reason_text,
             fault=self._fault,
             estop_pressed=self._estop_pressed,
+            unsafe_actuators=tuple(c.value for c in self._unsafe),
+            alarm_text=self._alarm_text(),
+            cup_uncertain=self._cup_uncertain,
             hardware_faults=self._hw_faults,
             calibrated=CalibrationDates(
                 pump=self._cal_dates[CalibrationKind.PUMP],
@@ -612,7 +690,10 @@ class Core:
             data_capture=data_capture,
             selftest=selftest,
             calibration=calibration,
-            camera_calibration_default=self.settings.control.camera_calibration_default,
+            # A list of single patches has no grid: only the patch flow fits it.
+            camera_calibration_default=(
+                "patches" if self.card.is_list else self.settings.control.camera_calibration_default
+            ),
             model=ModelInfo(
                 name=str(getattr(self.model, "name", "")),
                 fitted=bool(getattr(self.model, "fitted", True)),
@@ -621,6 +702,12 @@ class Core:
                 comparison=self._comparison,
             ),
         )
+
+    def _alarm_text(self) -> str | None:
+        if not self._unsafe:
+            return None
+        alarm = texts.actuator_alarm(self._unsafe)
+        return f"{alarm} {texts.CUP_UNCERTAIN}." if self._cup_uncertain else alarm
 
     def _publish(self) -> None:
         """Push the current status to display and listeners."""
@@ -644,7 +731,8 @@ class Core:
             round=status.round,
             max_rounds=status.max_rounds,
             delta_e=status.last_delta_e,
-            reason=status.reason_text,
+            # What the user must do right now comes before why the run ended.
+            reason=status.alarm_text or status.reason_text,
         )
         if shown == self._shown:
             return

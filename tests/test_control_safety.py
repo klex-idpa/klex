@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from controlkit import FAR_TARGET, RECIPE, Rigs
 
 from klex.api.db import CalibrationKind, Database, EventKind, RunMode
-from klex.color import total_ml
+from klex.color import ReferenceCard, default_card, total_ml
 from klex.control import Command, CommandError, EndReason, State
 from klex.hal import Component, FaultKind
 from klex.hal.sim import ObjectScene
@@ -357,3 +359,180 @@ def test_sensor_missing_at_start_surfaces_as_a_sensor_fault_before_any_pump(rigs
     assert rig.wait().hardware_faults == ()
     start_far_mix(rig)
     assert rig.wait().state is State.DONE
+
+
+# An output that cannot be switched off (F60, F63) --------------------------------
+
+PUMP_ALARM = (
+    "Die Pumpen lassen sich nicht sicher abschalten. "
+    "Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist. "
+    "Der Becherinhalt ist unbekannt: Becher verwerfen."
+)
+STIRRER_ALARM = (
+    "Der Rührer lässt sich nicht sicher abschalten. "
+    "Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist."
+)
+
+
+def assert_only_acknowledge_is_offered_and_refused(rig, alarm: str) -> None:
+    c = rig.controller
+    status = c.status()
+    assert status.state is State.ABORT and status.allowed_commands == (Command.ACKNOWLEDGE,)
+    for refused in (c.start_mix, lambda: c.set_target(FAR_TARGET), c.capture, c.reset):
+        with pytest.raises(CommandError):
+            refused()
+    with pytest.raises(CommandError) as caught:
+        c.acknowledge()
+    assert str(caught.value) == f"Quittieren ist noch nicht möglich. {alarm}".replace(
+        " Der Becherinhalt ist unbekannt: Becher verwerfen.", ""
+    )
+    status = rig.wait()
+    assert status.state is State.ABORT and rig.hw.display.current.state == "Abbruch"
+    assert status.alarm_text == alarm and rig.hw.display.current.reason == alarm
+
+
+def test_pump_that_cannot_be_switched_off_tells_the_user_to_press_the_emergency_stop(rigs):
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    rig.on_state(
+        State.DOSE, lambda: rig.hw.clock.call_later(2.0, lambda: world.jam_output(Component.PUMPS))
+    )
+    start_far_mix(rig)
+    status = rig.wait()
+
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.fault.source == "pumps"
+    assert status.unsafe_actuators == ("pumps",)
+    assert status.alarm_text == status.reason_text == PUMP_ALARM
+    assert rig.hw.display.current.reason == PUMP_ALARM
+    # The pump really is still running, and the book says it cannot be trusted.
+    assert world.pump_flowing() is not None
+    assert status.cup_uncertain
+    before = world.total_volume()
+    rig.hw.clock.advance(30.0)
+    assert world.total_volume() > before + 20.0
+
+    alarms = [e for e in rig.db.list_events(kind=EventKind.FAULT) if e.message == PUMP_ALARM]
+    assert len(alarms) == 1 and alarms[0].run_id == status.run_id
+    assert alarms[0].details == {"unsafe_actuators": ["pumps"], "cup_uncertain": True}
+    stop = next(e for e in rig.db.list_events(kind=EventKind.FAULT) if "state" in e.details)
+    assert stop.details["cup_uncertain"] and stop.details["unsafe_actuators"] == ["pumps"]
+    assert rig.db.get_run(status.run_id).end_reason == EndReason.FAULT
+    json.dumps(status.to_dict())
+
+    # Acknowledge while the output is jammed: refused, still Abbruch, nothing else offered.
+    assert_only_acknowledge_is_offered_and_refused(rig, PUMP_ALARM)
+
+    # The emergency stop cuts the power. Released too early, the pump runs again.
+    world.press_estop()
+    status = rig.wait()
+    assert world.pump_flowing() is None and status.alarm_text == PUMP_ALARM
+    assert status.allowed_commands == ()
+    world.release_estop()
+    rig.wait()
+    assert world.pump_flowing() is not None
+    assert_only_acknowledge_is_offered_and_refused(rig, PUMP_ALARM)
+    assert (
+        len([e for e in rig.db.list_events(kind=EventKind.FAULT) if e.message == PUMP_ALARM]) == 1
+    )
+
+    # Repaired: only now does an acknowledge lead back to Leerlauf.
+    world.free_output(Component.PUMPS)
+    c.acknowledge()
+    status = rig.wait()
+    assert status.state is State.IDLE and status.unsafe_actuators == ()
+    assert status.alarm_text is None and not status.cup_uncertain and status.reason_text is None
+    assert world.pump_flowing() is None and rig.hw.pumps.is_armed()
+    assert rig.hw.display.current.state == "Leerlauf" and rig.hw.display.current.reason is None
+    world.empty_cup()
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.DONE and not status.cup_uncertain
+
+
+def test_stirrer_that_cannot_be_switched_off(rigs):
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    rig.on_state(
+        State.STIR,
+        lambda: rig.hw.clock.call_later(2.0, lambda: world.jam_output(Component.STIRRER)),
+    )
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.unsafe_actuators == ("stirrer",)
+    assert status.alarm_text == status.reason_text == STIRRER_ALARM
+    assert world.stirrer_turning()
+    # The pumps were stopped properly, so the book of the cup still holds.
+    assert not status.cup_uncertain
+    assert status.cup_ml == pytest.approx(world.cup_volumes(), abs=0.5)
+    assert_only_acknowledge_is_offered_and_refused(rig, STIRRER_ALARM)
+
+    world.free_output(Component.STIRRER)
+    c.acknowledge()
+    status = rig.wait()
+    assert status.state is State.IDLE and status.alarm_text is None
+    assert not world.stirrer_turning()
+
+
+def test_failed_switch_off_is_found_after_a_user_abort_too(rigs):
+    # safe_stop never raises. That it could not stop the pump only shows afterwards.
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+
+    def jam_and_abort() -> None:
+        world.jam_output(Component.PUMPS)
+        c.abort()
+
+    rig.on_state(State.DOSE, lambda: rig.hw.clock.call_later(2.0, jam_and_abort))
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.ABORT and world.pump_flowing() is not None
+    assert status.unsafe_actuators == ("pumps",) and status.cup_uncertain
+    assert status.alarm_text == PUMP_ALARM
+    assert_only_acknowledge_is_offered_and_refused(rig, PUMP_ALARM)
+
+
+def test_start_with_an_output_that_does_not_respond_is_not_leerlauf(rigs):
+    rig = rigs.make(start=False)
+    world = rig.hw.world
+    rig.hw.stirrer.on()
+    world.jam_output(Component.STIRRER)
+    rig.controller.startup()
+    status = rig.wait()
+    assert status.state is State.ABORT and status.unsafe_actuators == ("stirrer",)
+    assert status.alarm_text == STIRRER_ALARM and world.stirrer_turning()
+    assert_only_acknowledge_is_offered_and_refused(rig, STIRRER_ALARM)
+    world.free_output(Component.STIRRER)
+    rig.controller.acknowledge()
+    assert rig.wait().state is State.IDLE and not world.stirrer_turning()
+
+
+# A reference that is a list of single patches --------------------------------------
+
+
+def test_card_calibration_is_refused_for_a_list_of_single_patches(rigs):
+    card = default_card()
+    fan = ReferenceCard("RAL K7", rows=1, columns=len(card.patches), patches=card.patches)
+    assert fan.is_list
+    rig = rigs.make({"control": {"camera_calibration_default": "card"}}, calibrated=False, card=fan)
+    c = rig.controller
+    status = c.status()
+    # Whatever the setting says: with a list only the patch flow makes sense.
+    assert status.camera_calibration_default == "patches"
+    assert not status.allows(Command.START_CAMERA_CALIBRATION)
+    assert status.allows(Command.START_PATCH_CALIBRATION)
+    with pytest.raises(CommandError) as caught:
+        c.start_camera_calibration()
+    assert str(caught.value) == (
+        "Die geladene Referenz ist eine Liste einzelner Farbfelder ohne Raster. "
+        "Bitte die Kamerakalibrierung mit Einzelfeldern verwenden."
+    )
+    assert c.status().mode.value == "none"
+    c.start_patch_calibration()
+    assert c.status().calibration.patches_total == len(card.patches)
+
+    grid = rigs.make({"control": {"camera_calibration_default": "card"}}, calibrated=False)
+    status = grid.controller.status()
+    assert status.camera_calibration_default == "card"
+    assert status.allows(Command.START_CAMERA_CALIBRATION)

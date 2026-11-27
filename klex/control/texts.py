@@ -34,6 +34,31 @@ FAULT_KIND_TEXT: dict[FaultKind, str] = {
     FaultKind.IO: "fehlerhafte Antwort",
 }
 
+# An actuator that cannot be relied on to be off. Only the emergency stop
+# helps then, because it cuts the power (F60).
+_ACTUATOR_NOT_OFF: dict[Component, str] = {
+    Component.PUMPS: "Die Pumpen lassen sich nicht sicher abschalten",
+    Component.STIRRER: "Der Rührer lässt sich nicht sicher abschalten",
+}
+PRESS_ESTOP = "Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist"
+CUP_UNCERTAIN = "Der Becherinhalt ist unbekannt: Becher verwerfen"
+
+
+def actuator_alarm(components: tuple[Component, ...]) -> str:
+    """What the user must do while an output cannot be switched off."""
+    named = ". ".join(_ACTUATOR_NOT_OFF[c] for c in components)
+    return f"{named}. {PRESS_ESTOP}."
+
+
+def acknowledge_refused(components: tuple[Component, ...]) -> str:
+    return f"Quittieren ist noch nicht möglich. {actuator_alarm(components)}"
+
+
+LIST_HAS_NO_GRID = (
+    "Die geladene Referenz ist eine Liste einzelner Farbfelder ohne Raster. "
+    "Bitte die Kamerakalibrierung mit Einzelfeldern verwenden."
+)
+
 CONNECTION_LOST = "Verbindung zum Dashboard verloren"
 INTERNAL_FAULT = "Interner Fehler der Steuerung"
 PUMP_STOPPED = "Pumpenlauf unerwartet beendet"
