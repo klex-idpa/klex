@@ -86,11 +86,14 @@ Abbrechen ohne Speichern lässt die bisherige Kalibrierung unverändert.
 
 Was zu erwarten ist: im Simulator Delta E um 0,5. Am Gerät sind Werte bis etwa 2 gut. Über 5 lehnt die Software die Kalibrierung ab.
 
-| Meldung «Karte nicht auswertbar» mit dem Grund | Abhilfe |
-|---|---|
-| ein Feld ist nicht einfarbig | Karte liegt schief oder nicht am eingestellten Ort |
-| zu wenige brauchbare Felder | Bild überbelichtet: Belichtung senken (Schritt 0.5) |
-| Restabweichung zu gross | falsche Karte, Karte verdreht, Tür offen, falsche `referenzkarte.json` |
+Gelingt es nicht, meldet das Gerät «Die Referenzkarte ist nicht auswertbar» und in Klammern den technischen Grund (englisch):
+
+| Grund in der Meldung | Bedeutung | Abhilfe |
+|---|---|---|
+| `patch ... is not one flat colour` | ein Feld ist nicht einfarbig | Karte liegt schief oder nicht am eingestellten Ort |
+| `patch ... covers only ... pixels` | ein Feld ist im Bild zu klein | `vision.card_region` stimmt nicht |
+| `only ... usable patches` | zu viele Felder sind überbelichtet | Belichtung senken (Abschnitt 0, Punkt 5) |
+| `mean residual Delta E ... is above 5.0` | Restabweichung zu gross | falsche Karte, Karte verdreht, Tür offen, falsche `referenzkarte.json` |
 
 **Prüfung (T04):** `uv run python -m klex.protokoll T04 --wer "Name"`, Karte in der Fotobox lassen. Sechs Felder werden je fünfmal aufgenommen. Bestanden, wenn kein Feld um mehr als Delta E 3 streut.
 
