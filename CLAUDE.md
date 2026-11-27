@@ -7,12 +7,12 @@ Software for kleX, a school project (IDPA, BM2 Technik, BSA Aarau, due 04.01.202
 
 ## How work is organised
 
-The software is built in sessions S0 to S7. A conductor session named `klex` starts each session, reviews its branch and merges it into `main`.
+The software is built in sessions S0 to S7. A conductor session named `klex-0-leitung` starts each session, reviews its branch and merges it into `main`.
 
 - Work only on your session's branch (`s1-fundament`, `s2-bildverarbeitung`, ...). Never commit to `main`, never merge, never force push.
-- Stay inside your brief. If you need something outside it, or an interface in `klex/hal/` or `docs/schnittstellen.md` has to change, message the conductor (SendMessage to `klex`) and wait. Do not edit another session's module.
+- Stay inside your brief. If you need something outside it, or an interface in `klex/hal/` or `docs/schnittstellen.md` has to change, message the conductor (SendMessage to `klex-0-leitung`) and wait. Do not edit another session's module.
 - Never ask the owner questions in your own session; nobody is watching it. Decide what the Pflichtenheft or this file already decides, and send everything else to the conductor.
-- When done: push the branch, then message `klex` with what was built, how you verified it, and anything left open.
+- When done: push the branch, then message `klex-0-leitung` with what was built, how you verified it, and anything left open.
 
 ## Rules for the code
 
