@@ -3,7 +3,7 @@ name = "klex"
 version = "0.1.0"
 description = "kleX: captures a colour, mixes it from five liquids and corrects the mix in bounded rounds"
 readme = "README.md"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12,<3.14"
 # The runtime libraries allowed by the Pflichtenheft (chapter 4.2). All of them
 # are listed here already so that the parallel sessions do not each have to
 # touch this file and the lock file.
@@ -17,10 +17,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Only installable and useful on the Raspberry Pi. Session S6 adds the
-# remaining driver libraries here after asking the conductor.
+# Driver libraries of the real device. On the Raspberry Pi they come from apt
+# through the system site packages (deploy/install.sh), so this extra is only
+# for a venv without them. picamera2 is missing on purpose: it is tied to the
+# libcamera of the system Python and must not be shadowed by a PyPI build.
 hw = [
-    "picamera2>=0.3.20",
+    "smbus2>=0.4",
+    "gpiozero>=2.0",
+    "lgpio>=0.2.2",
+    "spidev>=3.6",
 ]
 
 [dependency-groups]

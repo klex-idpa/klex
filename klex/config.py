@@ -102,14 +102,36 @@ class SensorSettings:
 
 @dataclass(frozen=True)
 class CameraSettings:
-    # F10: everything fixed, no automatic control.
+    # F10: everything fixed, no automatic control. ``klex.vision.capture``
+    # turns these values into the exact controls the camera driver applies.
     resolution: tuple[int, int] = (1536, 864)  # width, height
     exposure_us: int = 20000
+    # Fixed frame time. Without it the driver may shorten or stretch frames,
+    # and the exposure with them.
+    frame_duration_us: int = 33333
     analogue_gain: float = 1.0
     colour_gains: tuple[float, float] = (1.8, 1.6)  # red, blue
-    lens_position: float = 8.0
+    lens_position: float = 8.0  # dioptres, 8.0 is a focus distance of 12.5 cm
+    # Image tuning pinned to neutral values so that a library update cannot
+    # change the colours behind a stored calibration (Q02).
+    brightness: float = 0.0
+    contrast: float = 1.0
+    saturation: float = 1.0
+    sharpness: float = 1.0
+    noise_reduction: int = 0  # 0 is off
+    # Frames thrown away after the camera starts, until the controls apply.
+    settle_frames: int = 8
+    # Largest relative difference between a configured value and what the
+    # camera reports back before the capture counts as not fixed.
+    control_tolerance: float = 0.05
     timeout_s: float = 3.0  # F63
     repeat_delta_e: float = 3.0  # F14, T04 (vorläufig)
+    repeat_patches: int = 6  # T04: reference patches per run
+    repeat_captures: int = 5  # T04: captures per patch
+
+    def __post_init__(self) -> None:
+        if self.exposure_us > self.frame_duration_us:
+            raise ConfigError("camera.exposure_us must not exceed camera.frame_duration_us")
 
 
 @dataclass(frozen=True)
@@ -118,6 +140,59 @@ class VisionSettings:
     max_colours: int = 5  # F12
     # Not from the Pflichtenheft: clusters smaller than this share are noise.
     min_share: float = 0.03
+
+    # Everything below is not from the Pflichtenheft either. These are the
+    # working values of the image processing, tuned in the simulator and to be
+    # checked again on the device.
+
+    # F11: where the reference card lies in the frame, as shares of the frame
+    # (left, top, right, bottom). The card has a fixed place in the photo box.
+    card_region: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+    # Share of a patch cut away on each side, to stay clear of its border.
+    patch_inset: float = 0.25
+    # Share of the darkest and of the brightest pixels of a patch left out of
+    # its mean, so that dust and glare do not shift it.
+    patch_trim: float = 0.1
+    patch_min_pixels: int = 16
+    # A patch whose pixels scatter more than this (8-bit steps) is not one
+    # flat colour: the card is not where ``card_region`` says.
+    patch_max_std: float = 10.0
+    # Patches with a channel at or above this level are clipped and carry no
+    # usable colour, so they are left out of the fit.
+    saturation_level: float = 250.0
+    # Form of the correction: "linear", "affine", "root" or "poly2". Chosen by
+    # the residual on held-out patches, see docs/schnittstellen.md chapter 8.
+    correction: str = "linear"
+    # Fit the loss of light towards the frame edges together with the matrix.
+    correct_falloff: bool = True
+    # Starting value of the transfer curve exponent; the fit refines it.
+    initial_gamma: float = 2.2
+    # A calibration with a larger mean residual is refused: wrong card, wrong
+    # place or wrong lighting.
+    max_calibration_delta_e: float = 5.0
+    # Number of groups for the residual on held-out patches.
+    holdout_folds: int = 6
+
+    # F12: frames are reduced to about this many pixels before the analysis.
+    analysis_max_pixels: int = 60000
+    # Side of the median filter that calms the pixel noise: 1 (off), 3 or 5.
+    smoothing_px: int = 5
+    # Width of the frame border that shows only the floor of the photo box, as
+    # a share of the shorter frame side. Its colour is the background.
+    border_share: float = 0.04
+    # Pixels closer than this to the background colour are background.
+    background_delta_e: float = 8.0
+    # Below this share of the frame there is no object in the box.
+    min_object_share: float = 0.005
+    # k-means starts with this many clusters more than ``max_colours``, so that
+    # edge pixels and noise get clusters of their own instead of pulling at
+    # the real colours.
+    extra_clusters: int = 3
+    # Clusters closer than this are one colour and are merged.
+    merge_delta_e: float = 5.0
+    # Colours whose shares differ by less than this are ordered by lightness,
+    # so that noise cannot swap them between two captures.
+    share_tie: float = 0.02
 
 
 @dataclass(frozen=True)
