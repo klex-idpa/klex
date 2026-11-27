@@ -79,6 +79,7 @@ export const MODE_TEXT: Record<string, string> = {
   selftest: "Selbsttest",
   calibrate_pump: "Pumpenkalibrierung",
   calibrate_camera: "Kamerakalibrierung",
+  calibrate_camera_patches: "Kamerakalibrierung mit Farbfächer",
   calibrate_sensor: "Sensorkalibrierung",
 };
 

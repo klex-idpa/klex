@@ -839,6 +839,129 @@ a {
   animation: fade-in var(--fade);
 }
 
+/* Camera calibration from single patches ----------------------------------- */
+
+.ways {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 40px;
+}
+.way {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.way-title {
+  font-weight: 600;
+}
+
+.button-large {
+  min-height: 52px;
+  padding: 12px 22px;
+  font-size: 17px;
+}
+
+/* Stays in view while the long list scrolls, so the next strip and its
+   button are always at hand. */
+.fan-now {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--panel);
+  margin: 0 -24px;
+  padding: 12px 24px 14px;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.fan-step {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.fan-step-note {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted);
+  max-width: 60ch;
+}
+.fan-next-colour {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18);
+  transition: background-color var(--fade);
+}
+.hint {
+  padding: 8px 12px;
+  background: var(--attention-wash);
+  border-left: 4px solid var(--attention);
+  max-width: 76ch;
+  animation: fade-in var(--fade);
+}
+.hint-good {
+  background: #dfeadf;
+  border-left-color: var(--good);
+}
+
+.fan-result {
+  display: grid;
+  gap: 2px;
+}
+.fan-result-title {
+  font-size: 18px;
+}
+
+.fan {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 40px;
+}
+.fan-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #dededb;
+}
+.fan-row-next {
+  box-shadow: inset 3px 0 0 var(--ink);
+  padding-left: 10px;
+  background: #e9e9e6;
+}
+.fan-colour {
+  width: 36px;
+  height: 36px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18);
+}
+.fan-name {
+  font-weight: 500;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.fan-state {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+}
+.fan-actions {
+  display: flex;
+  gap: 14px;
+  font-size: 14px;
+  padding-right: 4px;
+}
+.link:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
 /* Simulator --------------------------------------------------------------- */
 
 .sim {
@@ -892,7 +1015,7 @@ a {
   padding: 5px 12px;
   justify-self: start;
 }
-.sim-row .button:last-child:not(:nth-child(2)) {
+.sim-row > .button:not(:nth-child(2)) {
   grid-column: 2;
 }
 .sim-name {
@@ -980,6 +1103,33 @@ a {
   }
   .wide-only {
     display: none;
+  }
+  .ways,
+  .fan {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fan-now {
+    margin: 0 -16px;
+    padding: 10px 16px 12px;
+  }
+  .fan-step {
+    font-size: 17px;
+  }
+  .fan-step-note {
+    display: none;
+  }
+  .fan-next-colour {
+    width: 48px;
+    height: 48px;
+  }
+  .button-large {
+    width: 100%;
+    justify-content: center;
+  }
+  .fan-actions {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
   }
   .sim:not(.sim-open) .sim-toggle .muted {
     display: none;
