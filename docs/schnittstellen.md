@@ -165,7 +165,7 @@ Ein Messwert im Sinn von F40 ist der Mittelwert mehrerer Einzelmessungen: `klex.
 
 ### Kamera (`Camera`)
 
-`capture() -> numpy.ndarray`: ein Bild, `uint8`, Form (Höhe, Breite, 3), RGB. Die festen Einstellungen (F10) stehen in `settings.camera` und werden vom Treiber bei `initialise()` gesetzt. Die Auflösung des simulierten Bildes ist kleiner als die echte; kein Code darf eine feste Bildgrösse annehmen.
+`capture() -> numpy.ndarray`: ein Bild, `uint8`, Form (Höhe, Breite, 3), RGB. Die festen Einstellungen (F10) stehen in `settings.camera`. `klex.vision.capture` (Kapitel 8) macht daraus die Controls und das Bildformat; der Treiber setzt sie bei `initialise()` vor dem ersten Bild und prüft mit `check_metadata`, dass die Kamera sie hält. Die Auflösung des simulierten Bildes ist kleiner als die echte; kein Code darf eine feste Bildgrösse annehmen.
 
 ### Statusdisplay (`StatusDisplay`)
 
@@ -180,14 +180,50 @@ Ein Messwert im Sinn von F40 ist der Mittelwert mehrerer Einzelmessungen: `klex.
 
 Die Trennung der Versorgung erfolgt in der Hardware (F60). Die Software meldet, protokolliert und verhindert den Wiederanlauf.
 
-### Für S6: echte Treiber
+### Echte Treiber (`klex.hal.real`)
 
-- Ort: `klex/hal/real/`, eine Klasse je Protokoll, Vorschlag `pumps.py`, `stirrer.py`, `sensor.py`, `camera.py`, `display.py`, `estop.py`.
-- `create_real_hardware(settings) -> Hardware` in `klex/hal/real/__init__.py` ausfüllen. Uhr: `klex.hal.SystemClock()`.
-- Hardware-Bibliotheken nur innerhalb von `klex/hal/real/` importieren. Der Test `test_no_hardware_library_is_loaded_in_simulation` prüft das.
-- Pins und Adressen stehen in `settings.wiring` (Platzhalterwerte, von S6 an den Anschlussplan anzupassen).
-- Die Regeln 1 bis 3 oben gelten für die echten Treiber genauso. Die Tests in `tests/test_hal_safety.py` zeigen das erwartete Verhalten.
-- Weitere Laufzeitbibliotheken kommen in das Extra `hw` in `pyproject.toml`, nach Rückfrage beim Dirigenten.
+Besitzer: S6. `create_real_hardware(settings)` baut das Gerät für den Raspberry Pi 5. Beim Bauen wird kein Bus geöffnet und kein Pin belegt (F06); das geschieht erst in `initialise()`. Fehlt eine Komponente oder eine Bibliothek, meldet `initialise()` das als `Fault` dieser Komponente, der Rest läuft weiter (F63).
+
+| Komponente | Datei | Baustein und Anschluss | Bibliothek |
+|---|---|---|---|
+| Pumpen | `pumps.py`, `pca9685.py` | PCA9685 an I2C, fünf Ausgänge, Signal für DFR0523 | smbus2 |
+| Rührer | `stirrer.py` | Schaltausgang: GPIO-Pin oder PCA9685-Ausgang mit Dauersignal | gpiozero (lgpio) oder smbus2 |
+| Farbsensor | `sensor.py` | AS7341 an I2C | smbus2 |
+| Kamera | `camera.py` | Camera Module 3 (IMX708) | picamera2 |
+| Statusdisplay | `display.py`, `render.py` | ST7789, 240 x 240, SPI | spidev, gpiozero (lgpio) |
+| Not-Aus | `estop.py` | GPIO-Eingang | gpiozero (lgpio) |
+
+Nur `bus.py` und `camera.py` importieren Hardware-Bibliotheken, und erst beim Initialisieren. Jeder Treiber bekommt seinen Bus oder Pin als Argument; die Tests (`tests/test_real_*.py`, `tests/fakes_real.py`) setzen dafür Nachbildungen ein. Auf dem Pi kommen die Bibliotheken aus apt (`deploy/install.sh`), das Extra `hw` in `pyproject.toml` nennt sie nur.
+
+Alle Adressen, Pins und Signalwerte stehen in `settings.wiring`. Es sind Annahmen, bis der Anschlussplan steht; `docs/installation.md` führt auf, was am Gerät zu bestätigen ist.
+
+| Einstellung (`wiring`) | Standard | Bedeutung |
+|---|---|---|
+| `i2c_bus`, `pca9685_address`, `as7341_address` | 1, 0x40, 0x39 | I2C |
+| `pump_pwm_channels` | 0 bis 4 | Ausgang des PCA9685 je Kanal |
+| `pump_frame_hz` | 50 | Pulse pro Sekunde |
+| `pump_run_pulse_us` | fünfmal 500 | Puls im Lauf; 2500 für eine Pumpe, deren Schlauch andersherum liegt |
+| `pump_stop_pulse_us`, `pump_stop_trim_us` | 1500, fünfmal 0 | Stopp-Puls und Korrektur je Kanal |
+| `pump_stop_hold_s` | 0.2 | Dauer des Stopp-Pulses nach einem Lauf, danach Ausgang aus |
+| `stirrer_output` | `"gpio"` | `"gpio"` (`stirrer_gpio`, 17) oder `"pca9685"` (`stirrer_pca_channel`, 15); `stirrer_active_high` |
+| `estop_gpio`, `estop_pressed_is_high`, `estop_pull_up` | 27, ja, ja | Not-Aus-Eingang |
+| `estop_poll_s`, `estop_debounce_samples` | 0.01, 3 | Abfrage und Entprellung |
+| `display_*` | ST7789, 240 x 240, SPI 0.0, Modus 0, 16 MHz, DC 25, Reset 24, Licht 18 | Display; dazu `display_rotation`, `display_x_offset`, `display_y_offset`, `display_invert` |
+| `camera_index`, `camera_tuning_file` | 0, `imx708.json` | Kamera |
+
+**Pumpen.** Ein Ausgang ist ganz aus (kein Puls), solange seine Pumpe nicht läuft, also auch im scharfen Leerlauf und nach `safe_stop()`. Ein Lauf sendet den Lauf-Puls, danach kurz den Stopp-Puls, dann ist der Ausgang wieder aus. `PumpRun.actual_s` zählt nur den Lauf-Puls. Lässt sich ein Ausgang nicht abschalten (I2C-Fehler), meldet `check()` das, bis `initialise()` wieder gelingt.
+
+**Rührer.** Mit `"gpio"` wird der Pin erst bei `initialise()` belegt. Bis dahin hält der Pull-down am Gate des MOSFET den Rührer aus.
+
+**Farbsensor.** `read()` macht zwei Messungen mit zwei Einstellungen des Multiplexers (F1 bis F4, F5 bis F8), Clear und NIR sind der Mittelwert aus beiden. Dauer etwa zweimal die Integrationszeit, mit den Standardwerten 0,1 s. `settings.sensor.gain` ist der Verstärkungsfaktor (0.5 bis 512 in Zweierpotenzen), `atime` und `astep` sind die Registerwerte. Sättigung (eigenes Flag des Sensors oder ein Kanal am Vollausschlag) ist eine Störung der Art `io`.
+
+**Kamera.** Zusätzlich zu Kapitel 8 schaltet der Treiber in der Abstimmungsdatei die beiden vom Bildinhalt abhängigen Teile ab (`rpi.contrast.ce_enable` und `rpi.alsc.n_iter` auf 0), ohne die Datei auf dem Pi zu ändern. `check()` fordert bei laufender Kamera ein Bild an.
+
+**Statusdisplay.** Das Display hat keine Rückleitung: Ein abgezogenes Display ist von einem funktionierenden nicht zu unterscheiden, `check()` meldet nur Fehler von SPI und GPIO. Der Text wird mit OpenCV gezeichnet.
+
+**Not-Aus.** Sichere Polung: Der Meldekontakt ist ein Öffner nach GND, der interne Pull-up zieht den Eingang hoch. Gedrückter Taster und unterbrochene Leitung lesen sich beide als «gedrückt». Der Eingang wird alle 10 ms abgefragt (kein Flankenereignis, das verloren gehen kann); ein Wechsel gilt nach drei gleichen Abfragen. Listener werden aus dem Abfrage-Thread des Treibers aufgerufen (bei `initialise()` aus dem aufrufenden Thread), ohne dass der Treiber dabei eine Sperre hält. Ist der Eingang nicht lesbar, erhalten die Listener «gedrückt», `is_pressed()` wirft `HardwareFault` und `check()` meldet die Störung.
+
+Inbetriebnahme am Gerät: ein Skript je Komponente in `tools/` (`pumpentest.py`, `pumpenbanktest.py`, `sensortest.py`, `kameratest.py`, `displaytest.py`, `notaustest.py`, `ruehrertest.py`), Ablauf in `docs/installation.md`.
 
 ## 3. Simuliertes Gerät (`klex.hal.sim`)
 
@@ -455,10 +491,10 @@ picam2.set_controls(capture_controls(settings.camera))
 
 Was S6 zusätzlich einhalten muss:
 
-1. **Reihenfolge RGB.** Das Format ist `"BGR888"` (`PIXEL_FORMAT`): picamera2 liefert damit ein Feld in der Reihenfolge R, G, B. `"RGB888"` würde Rot und Blau vertauschen.
-2. **Einschwingen.** Nach dem Start die ersten `camera.settle_frames` (8) Bilder verwerfen; die Controls gelten erst nach einigen Bildern.
+1. **Reihenfolge RGB.** Das Format ist `"BGR888"` (`PIXEL_FORMAT`): picamera2 liefert damit ein Feld in der Reihenfolge R, G, B. `"RGB888"` würde Rot und Blau vertauschen. Von S6 im Handbuch «The Picamera2 Library» nachgelesen (Abschnitt 4.2.2 und Anhang A: BGR888 «ordered [R, G, B]»).
+2. **Einschwingen.** Nach dem Start die ersten `camera.settle_frames` (8) Bilder verwerfen. Laut Handbuch (Abschnitt 5.1.2) gelten Controls, die vor `start()` gesetzt werden, schon ab dem ersten Bild; das Verwerfen ist eine Reserve und kostet beim Start etwa 0,3 s.
 3. **Kontrolle.** `check_metadata(metadata, settings.camera)` vergleicht die Metadaten eines Bilds (`ExposureTime`, `AnalogueGain`, `ColourGains`, `LensPosition`) mit der Konfiguration (Toleranz `camera.control_tolerance`, 5 %) und gibt die Abweichungen als Liste zurück. Eine nicht leere Liste bei `initialise()` ist eine Störung der Kamera (`FaultKind.IO`).
-4. **Adaptive Tonwertkurve.** Die Abstimmungsdatei der Kamera enthält eine vom Bildinhalt abhängige Kontrastanpassung (`rpi.contrast`, `ce_enable`). Sie ist kein Control und muss in der Abstimmungsdatei abgeschaltet werden. Auf dem Pi zu prüfen, ebenso ob alle Controls der Tabelle auf dem Pi 5 angenommen werden.
+4. **Adaptive Bildverarbeitung.** Die Abstimmungsdatei der Kamera (`imx708.json`, auf dem Pi 5 unter `pisp`) enthält zwei Teile, die dem Bildinhalt folgen und keine Controls sind: die Kontrastanpassung (`rpi.contrast`, `ce_enable`) und die nachgeführte Randabschattung (`rpi.alsc`, `n_iter`). Beide Schlüssel hat S6 in der Datei der Raspberry-Pi-Version von libcamera nachgesehen. Der Treiber lädt die Datei, setzt beide auf 0 und übergibt sie der Kamera; fehlt einer der Schlüssel, ist das eine Störung der Kamera. Am Pi zu bestätigen: dass `n_iter = 0` die Nachführung wirklich abschaltet (`tools/kameratest.py` vergleicht drei Bilder), dass alle Controls der Tabelle auf dem Pi 5 angenommen werden und dass `AfMode` als Zahl `0` genügt.
 5. Die Werte selbst (Belichtung, Farbverstärkung, Fokus) sind Platzhalter, bis die Fotobox steht: so einstellen, dass das weisse Feld der Karte in keinem Kanal über etwa 240 liegt. Nach jeder Änderung neu kalibrieren (Q02).
 
 ### Kalibrierung (F11)

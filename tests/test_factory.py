@@ -32,9 +32,11 @@ def test_environment_selects_the_device(monkeypatch):
     assert hardware_mode() == "sim"
     monkeypatch.setenv("KLEX_HW", "real")
     assert hardware_mode() == "real"
-    # Until S6 the real device announces clearly that it does not exist yet.
-    with pytest.raises(NotImplementedError):
-        create_hardware()
+    # The real device is built without touching hardware (F06); what is
+    # missing shows up as faults at initialise(), see test_real_devices.py.
+    hw = create_hardware()
+    assert isinstance(hw, Hardware) and not hw.simulated
+    hw.close()
     monkeypatch.setenv("KLEX_HW", "fake")
     with pytest.raises(ValueError):
         hardware_mode()
