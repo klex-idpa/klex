@@ -92,7 +92,7 @@ def test_second_pump_is_refused_from_another_thread():
 
 
 def test_invalid_pump_commands(hw, settings):
-    for channel in (-1, 5, 1.0, "0"):
+    for channel in (-1, 5, 1.0, "0", True):
         with pytest.raises(ValueError):
             hw.pumps.run(channel, 1.0)
     for seconds in (-0.1, settings.dosing.max_run_s + 1, float("nan")):
@@ -264,3 +264,39 @@ def test_failed_reinitialisation_leaves_actuators_disarmed(hw):
     faults = hw.initialise()
     assert {f.component for f in faults} == {Component.PUMPS, Component.STIRRER}
     assert not hw.pumps.is_armed() and not hw.stirrer.is_armed()
+
+
+def test_initialise_ends_a_run_in_progress(hw):
+    # Same behaviour as the real pump bank: re-initialising switches the pump
+    # off, and the interrupted run must say so instead of reporting a full dose.
+    hw.clock.call_later(2.0, hw.pumps.initialise)
+    run = hw.pumps.run(0, 10.0)
+
+    assert not run.completed
+    assert run.actual_s == pytest.approx(2.0)
+    assert hw.world.pump_flowing() is None
+    assert hw.world.cup_volumes()[0] == pytest.approx(2.0 * hw.world.true_flow_ml_per_s[0], rel=0.1)
+    # The bank is armed again and free for the next run.
+    assert hw.pumps.is_armed() and hw.pumps.running() is None
+    volume = hw.world.cup_volumes()[0]
+    hw.clock.sleep(30.0)
+    assert hw.world.cup_volumes()[0] == volume
+    assert hw.pumps.run(1, 1.0).completed
+
+
+def test_initialise_of_the_whole_device_ends_a_run_and_stops_the_stirrer(hw):
+    hw.stirrer.on()
+    hw.clock.call_later(1.0, hw.initialise)
+    run = hw.pumps.run(3, 5.0)
+    assert not run.completed and run.actual_s == pytest.approx(1.0)
+    assert not hw.stirrer.is_on() and not hw.world.stirrer_turning()
+    assert hw.stirrer.is_armed() and hw.pumps.is_armed()
+
+
+def test_safe_stop_and_close_end_a_run_in_progress(hw):
+    hw.clock.call_later(1.0, hw.pumps.close)
+    run = hw.pumps.run(2, 5.0)
+    assert not run.completed and run.actual_s == pytest.approx(1.0)
+    assert not hw.pumps.is_armed() and hw.pumps.running() is None
+    with pytest.raises(SafetyViolation):
+        hw.pumps.run(2, 1.0)

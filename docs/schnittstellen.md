@@ -269,7 +269,7 @@ Alle simulierten Komponenten lesen und schreiben eine gemeinsame virtuelle Welt 
 
 Bei genau `mixing.first_mix_ml` im Becher zeigen beide Modi dieselbe Farbe. Auswahl: `SimConfig(optics="path")` beim Erzeugen, oder die Umgebungsvariable `KLEX_SIM_OPTICS=path` für alles, was das Gerät ohne eigene `SimConfig` erzeugt (`create_hardware`, `create_sim_hardware(settings)`). Eine ausdrücklich übergebene `SimConfig` hat Vorrang. So läuft eine ganze Testsuite im anderen Modus: `KLEX_SIM_OPTICS=path uv run pytest`. `hw.world.config.optics` nennt den aktiven Modus. Ein Mischmodell, das nur Anteile kennt, kann den Modus `path` nicht richtig beschreiben; Tests, die Aufhellung durch Wasser voraussetzen, gelten nur für `shares`.
 
-**Zeit.** Standard ist virtuelle Zeit: Sie läuft nur, wenn jemand `hw.clock.sleep` aufruft, und dann sofort. `KLEX_SIM_SPEED=1` (oder `SimConfig(speed=1.0)`) koppelt sie an die Echtzeit, `10` läuft zehnmal schneller. Das ist für das Dashboard gegen den Simulator gedacht.
+**Zeit.** Standard ist virtuelle Zeit: Sie läuft nur, wenn jemand `hw.clock.sleep` aufruft, und dann sofort. `KLEX_SIM_SPEED=1` (oder `SimConfig(speed=1.0)`) koppelt sie an die Echtzeit, `10` läuft zehnmal schneller. Das ist für das Dashboard gegen den Simulator gedacht. Mit einem Faktor kann die virtuelle Zeit auf einem ausgelasteten Rechner hinter der Echtzeit zurückbleiben; Mengen und Dauern bleiben trotzdem exakt.
 
 **Steuerung der Welt in Tests**
 
