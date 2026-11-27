@@ -1,6 +1,6 @@
 """Sensor calibration interface: raw AS7341 readings to CIELAB (F41).
 
-Implementation: session S3.
+Implementation: ``klex.color.spectral``.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ class SensorCalibrator(Protocol):
 
 
 def create_sensor_calibrator(settings: Settings) -> SensorCalibrator:
-    """The calibrator used in operation. S3 replaces the body."""
-    from klex.color.placeholder import PlaceholderSensorCalibrator
+    """The calibrator used in operation."""
+    from klex.color.spectral import SpectralSensorCalibrator
 
-    return PlaceholderSensorCalibrator()
+    return SpectralSensorCalibrator(settings)
