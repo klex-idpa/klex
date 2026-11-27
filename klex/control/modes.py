@@ -6,9 +6,11 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from klex.api.db import RunMode
+from klex.api.db import EventKind, RunMode
 from klex.color.mix import EMPTY, Volumes, as_volumes, total_ml
-from klex.color.model import DataPoint
+from klex.color.model import DataPoint, create_mixing_model
+from klex.color.optimizer import create_optimizer
+from klex.color.training import collection_plan, refit_model
 from klex.config import N_CHANNELS
 from klex.control.core import ACTUATOR_PARTS, CommandError
 from klex.control.mixing import MixingMixin
@@ -20,16 +22,27 @@ from klex.control.status import Command, Mode, Prompt, SelftestResult
 class ModesMixin(MixingMixin):
     # Data capture -------------------------------------------------------------
 
-    def start_data_capture(self, series: str | None = None, seed: int | None = None) -> None:
+    def start_data_capture(
+        self, series: str | None = None, seed: int | None = None, random: bool = False
+    ) -> None:
         """Open data capture with a fresh, empty cup (F51).
 
         ``series`` names the session in the database; every cup gets its own
-        series derived from it. ``seed`` makes the random recipes repeatable.
+        series derived from it. Additions without amounts follow the collection
+        plan of the model training (cups filled to different levels, steps of
+        water only), or are random with ``random=True``. ``seed`` chooses the
+        plan or makes the random recipes repeatable.
         """
         with self._command(Command.START_DATA_CAPTURE):
             self._clear_run()
             base = series or f"dc-{self.hw.clock.wall():%Y%m%d-%H%M%S}"
-            self._session = DataCaptureSession(base=base, rng=np.random.default_rng(seed))
+            plan_seed = seed or 0
+            self._session = DataCaptureSession(
+                base=base,
+                rng=np.random.default_rng(seed),
+                plan=None if random else collection_plan(self.settings, seed=plan_seed),
+                plan_seed=plan_seed,
+            )
             self._mode = Mode.DATA_CAPTURE
 
     def add_data_point(self, additions_ml: Sequence[float] | None = None) -> None:
@@ -42,7 +55,11 @@ class ModesMixin(MixingMixin):
         with self._command(Command.ADD_DATA_POINT):
             session = self._data_capture()
             room = self._room_ml()
-            if additions_ml is None:
+            planned = False
+            if additions_ml is None and session.plan is not None:
+                additions = self._planned_addition(session)
+                source, planned = "plan", True
+            elif additions_ml is None:
                 additions = self._random_addition(session, room)
                 source = "random"
             else:
@@ -57,7 +74,7 @@ class ModesMixin(MixingMixin):
                         f"Die Zugabe passt nicht mehr in den Becher (noch {room:.1f} ml frei)."
                     )
                 source = "manual"
-            self._launch(lambda: self._job_data_point(session, additions, source))
+            self._launch(lambda: self._job_data_point(session, additions, source, planned))
 
     def confirm_cup_change(self) -> None:
         """The user has put a fresh, empty cup in place (F51, F52)."""
@@ -70,11 +87,35 @@ class ModesMixin(MixingMixin):
             self._clear_run()
             session.cup_number += 1
             session.points_in_cup = 0
+            session.step = 0
 
     def _data_capture(self) -> DataCaptureSession:
         session = self._session
         assert isinstance(session, DataCaptureSession)
         return session
+
+    def _cup_plan(self, session: DataCaptureSession) -> list[Volumes]:
+        """Planned additions for the current cup, empty ones left out."""
+        assert session.plan is not None
+        cups = len(session.plan)
+        again, index = divmod(session.cup_number - 1, cups)
+        if again:
+            # More cups than one plan holds: carry on with the next plan.
+            plan = collection_plan(self.settings, cups=cups, seed=session.plan_seed + again)
+        else:
+            plan = session.plan
+        return [step for step in plan[index] if total_ml(step) > 0]
+
+    def _plan_steps_left(self, session: DataCaptureSession) -> int | None:
+        if session.plan is None:
+            return None
+        return max(0, len(self._cup_plan(session)) - session.step)
+
+    def _planned_addition(self, session: DataCaptureSession) -> Volumes:
+        steps = self._cup_plan(session)
+        if session.step >= len(steps):
+            raise CommandError("Dieser Becher ist fertig. Bitte den Becher wechseln.")
+        return steps[session.step]
 
     def _random_addition(self, session: DataCaptureSession, room: float) -> Volumes:
         control = self.settings.control
@@ -89,7 +130,9 @@ class ModesMixin(MixingMixin):
             volumes[int(np.argmax(shares))] = total
         return as_volumes(volumes * total / volumes.sum())
 
-    def _job_data_point(self, session: DataCaptureSession, additions: Volumes, source: str) -> None:
+    def _job_data_point(
+        self, session: DataCaptureSession, additions: Volumes, source: str, planned: bool
+    ) -> None:
         self._precheck(*ACTUATOR_PARTS)
         with self._lock:
             self._round_dosed = EMPTY
@@ -109,9 +152,55 @@ class ModesMixin(MixingMixin):
             session.points_total += 1
             self._last_measurement = measured
             self._machine.to(State.IDLE)
-            # The next random addition has to fit, otherwise the cup is full.
-            if self._room_ml() < self.settings.control.data_capture_addition_ml:
+            if planned:
+                session.step += 1
+            if session.plan is not None:
+                full = self._plan_steps_left(session) == 0
+            else:
+                # The next random addition has to fit, otherwise the cup is full.
+                full = self._room_ml() < self.settings.control.data_capture_addition_ml
+            if full or self._room_ml() < self.settings.mixing.min_dose_ml:
                 self._prompt = Prompt.CUP_CHANGE
+
+    # Model (F20, F24) ---------------------------------------------------------
+
+    def retrain_model(self) -> None:
+        """Build the mixing model again from all stored data points.
+
+        Only in Leerlauf, never during a run. Rounds of mixing runs are data
+        points themselves, so the fit reads data points only. Afterwards the
+        new model and a new optimizer are in use. The result is in
+        ``status.model`` and ``status.message``.
+        """
+        with self._command(Command.RETRAIN_MODEL):
+            self._training = True
+            self._launch(self._job_retrain)
+
+    def _job_retrain(self) -> None:
+        message = None
+        try:
+            try:
+                comparison, _ = refit_model(self.db, self.settings, include_runs=False)
+            except ValueError as exc:
+                # Too few points: the user's to fix with more data, not a fault.
+                message = f"Das Modell wurde nicht neu erstellt: zu wenig Datenpunkte ({exc})."
+                return
+            model = create_mixing_model(self.settings)
+            optimizer = create_optimizer(model, self.settings)
+            test = comparison.variant(comparison.chosen).test
+            message = (
+                f"Modell neu erstellt: {comparison.chosen}, mittleres Delta E "
+                f"{test.mean_delta_e:.1f} auf den Prüfdaten"
+            )
+            with self._lock:
+                self.model, self.optimizer = model, optimizer
+                self._comparison = comparison.to_dict()
+                self._trained_at = self.hw.clock.wall()
+            self._log_event(EventKind.INFO, message, details={"n_points": comparison.n_points})
+        finally:
+            with self._lock:
+                self._training = False
+                self._message = message
 
     # Self-test ----------------------------------------------------------------
 

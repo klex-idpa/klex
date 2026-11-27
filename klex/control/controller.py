@@ -37,6 +37,8 @@ class Controller(CalibrationMixin):
         if state is State.ABORT:
             waiting = self._busy or self._estop_pressed
             return frozenset() if waiting else frozenset({_C.ACKNOWLEDGE})
+        if self._training:
+            return frozenset()  # a fit cannot be interrupted, and it moves nothing
         if self._busy:
             return frozenset({_C.ABORT})
 
@@ -51,6 +53,7 @@ class Controller(CalibrationMixin):
                     _C.START_PUMP_CALIBRATION,
                     _C.START_CAMERA_CALIBRATION,
                     _C.START_SENSOR_CALIBRATION,
+                    _C.RETRAIN_MODEL,
                 }
                 if has_camera:
                     allowed.add(_C.CAPTURE)
@@ -109,6 +112,8 @@ class Controller(CalibrationMixin):
                 points_in_cup=session.points_in_cup,
                 points_total=session.points_total,
                 room_ml=self.settings.mixing.max_volume_ml - total_ml(self._cup),
+                source="random" if session.plan is None else "plan",
+                steps_left_in_cup=self._plan_steps_left(session),
             )
         elif isinstance(session, SelftestSession):
             selftest = SelftestInfo(

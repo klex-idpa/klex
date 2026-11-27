@@ -49,6 +49,7 @@ from klex.control.status import (
     DataCaptureInfo,
     FaultInfo,
     Mode,
+    ModelInfo,
     Prompt,
     RoundInfo,
     SelftestInfo,
@@ -144,6 +145,9 @@ class Core:
         self._closed = False
         self._busy = False
         self._stop: _StopRequest | None = None
+        self._training = False
+        self._trained_at: datetime | None = None
+        self._comparison: dict[str, Any] | None = None
         self._heartbeat_at = 0.0
         self._revision = 0
         self._shown: DisplayStatus | None = None
@@ -437,7 +441,13 @@ class Core:
         if timeout <= 0:
             return False
         with self._lock:
-            watching = self._busy and self._stop is None and self._machine.state is not State.ABORT
+            # Retraining moves nothing, so a silent dashboard is no danger then.
+            watching = (
+                self._busy
+                and not self._training
+                and self._stop is None
+                and self._machine.state is not State.ABORT
+            )
             last = self._heartbeat_at
         return watching and self.hw.clock.now() - last > timeout
 
@@ -597,6 +607,13 @@ class Core:
             data_capture=data_capture,
             selftest=selftest,
             calibration=calibration,
+            model=ModelInfo(
+                name=str(getattr(self.model, "name", "")),
+                fitted=bool(getattr(self.model, "fitted", True)),
+                training=self._training,
+                trained_at=self._trained_at,
+                comparison=self._comparison,
+            ),
         )
 
     def _publish(self) -> None:
