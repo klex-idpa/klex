@@ -968,7 +968,11 @@ def _t12_dashboard(bench: Bench, e: Entry) -> None:
 
 
 def _t12_output(bench: Bench, e: Entry) -> None:
-    """A stirrer output that cannot be switched off any more (F60, F63)."""
+    """A stirrer output that cannot be switched off any more (F60, F63).
+
+    The driver reports this as its own fault kind, ``STUCK``. Only that kind
+    asks for the emergency stop; an ordinary stirrer fault does not.
+    """
     where = "Rührer lässt sich nicht abschalten (nur Simulator)"
     if not bench.simulated:
         # A real output cannot be made to stick without tampering with the wiring.
@@ -999,6 +1003,8 @@ def _t12_output(bench: Bench, e: Entry) -> None:
         f"{where}: Abbruch mit der Aufforderung, den Not-Aus zu drücken",
         status.state is State.ABORT
         and status.unsafe_actuators == (stirrer.value,)
+        and status.fault is not None
+        and status.fault.kind == FaultKind.STUCK.value
         and alarm is not None
         and "Not-Aus drücken" in alarm
         and status.reason_text == alarm,
@@ -1020,7 +1026,7 @@ def _t12_output(bench: Bench, e: Entry) -> None:
     e.check(
         f"{where}: Quittieren wird abgelehnt, solange der Ausgang klemmt",
         refused is not None
-        and refused.startswith("Quittieren ist noch nicht möglich.")
+        and refused.startswith("Quittieren ist noch nicht möglich. Der Rührer")
         and c.status().state is State.ABORT,
     )
     bench.person.now("Not-Aus drücken!", act=lambda hw: hw.world.press_estop())
