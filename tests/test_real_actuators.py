@@ -5,6 +5,7 @@ F06, F30, F31, F33, F60 to F63 for ``klex.hal.real``.
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -442,6 +443,31 @@ def test_unsubscribe_and_failing_listener():
     rig.estop.initialise()
     rig.samples(True, 3)
     assert rig.events == [] and seen == [True]
+
+
+def test_listeners_run_without_the_driver_lock():
+    # The control layer's listener takes its own lock while another thread may
+    # hold that lock and ask is_pressed(): the driver must not hold its lock
+    # while it calls listeners.
+    rig = EstopRig()
+    free: list[bool] = []
+
+    def listener(pressed: bool) -> None:
+        def try_lock() -> None:
+            got = rig.estop._lock.acquire(timeout=1.0)
+            free.append(got)
+            if got:
+                rig.estop._lock.release()
+
+        other = threading.Thread(target=try_lock)
+        other.start()
+        other.join()
+
+    rig.estop.subscribe(listener)
+    rig.estop.initialise()
+    rig.samples(True, 3)
+    rig.samples(False, 3)
+    assert free == [True, True]
 
 
 def test_inverted_wiring_is_a_setting():
