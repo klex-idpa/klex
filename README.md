@@ -20,7 +20,7 @@ Dieses Dokument ist die **Softwarebeschreibung** nach Kapitel 9.1 des Pflichtenh
 
 ## 1. Schnellstart am Entwicklungsrechner
 
-Voraussetzung ist [uv](https://docs.astral.sh/uv/). Python 3.12 stellt uv selbst bereit.
+Voraussetzung ist [uv](https://docs.astral.sh/uv/). Die Software läuft mit Python 3.12 und 3.13; uv nimmt eine vorhandene dieser Versionen oder lädt eine. Eine bestimmte Version wählt `uv sync --python 3.12`. Das Repository enthält bewusst keine Datei `.python-version`: Sie liesse uv auf dem Pi die Umgebung des Geräts mit der falschen Version neu bauen.
 
 ```bash
 git clone git@github.com:klex-idpa/klex.git
