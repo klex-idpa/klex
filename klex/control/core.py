@@ -612,6 +612,7 @@ class Core:
             data_capture=data_capture,
             selftest=selftest,
             calibration=calibration,
+            camera_calibration_default=self.settings.control.camera_calibration_default,
             model=ModelInfo(
                 name=str(getattr(self.model, "name", "")),
                 fitted=bool(getattr(self.model, "fitted", True)),

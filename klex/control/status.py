@@ -30,7 +30,8 @@ class Mode(StrEnum):
     DATA_CAPTURE = "data_capture"  # F51
     SELFTEST = "selftest"  # F52
     CALIBRATE_PUMP = "calibrate_pump"  # F53
-    CALIBRATE_CAMERA = "calibrate_camera"  # F53
+    CALIBRATE_CAMERA = "calibrate_camera"  # F53, one frame of a grid card
+    CALIBRATE_CAMERA_PATCHES = "calibrate_camera_patches"  # F53, patch by patch
     CALIBRATE_SENSOR = "calibrate_sensor"  # F53
 
 
@@ -55,6 +56,12 @@ class Command(StrEnum):
     ENTER_PUMP_AMOUNT = "enter_pump_amount"
     START_CAMERA_CALIBRATION = "start_camera_calibration"
     CAPTURE_CAMERA_CALIBRATION = "capture_camera_calibration"
+    START_PATCH_CALIBRATION = "start_patch_calibration"
+    CAPTURE_FLAT_FRAME = "capture_flat_frame"
+    SKIP_FLAT_FRAME = "skip_flat_frame"
+    CAPTURE_PATCH = "capture_patch"
+    REMOVE_PATCH = "remove_patch"
+    FINISH_PATCH_CALIBRATION = "finish_patch_calibration"
     START_SENSOR_CALIBRATION = "start_sensor_calibration"
     MEASURE_SENSOR_STEP = "measure_sensor_step"
     SAVE_CALIBRATION = "save_calibration"
@@ -68,6 +75,8 @@ class Prompt(StrEnum):
     MEASURING_CUP = "measuring_cup"  # put a measuring cup under the dosing head
     ENTER_AMOUNT = "enter_amount"  # type in what the pump delivered
     PLACE_CARD = "place_card"  # lay the reference card into the photo box
+    FLAT_FRAME = "flat_frame"  # empty the photo box for the flat frame, or skip it
+    PLACE_PATCH = "place_patch"  # lay the named patch at the patch place in the box
     SENSOR_DARK = "sensor_dark"  # nothing to do, the LED is switched off
     SENSOR_WHITE = "sensor_white"  # white ground under the sensor
     SENSOR_PATCH = "sensor_patch"  # the named card patch under the sensor
@@ -78,6 +87,8 @@ PROMPT_TEXT: dict[Prompt, str] = {
     Prompt.MEASURING_CUP: "Messbecher unter den Dosierkopf stellen",
     Prompt.ENTER_AMOUNT: "Gemessene Menge in ml eingeben",
     Prompt.PLACE_CARD: "Referenzkarte in die Fotobox legen",
+    Prompt.FLAT_FRAME: "Fotobox leeren und Weissbild aufnehmen (empfohlen) oder überspringen",
+    Prompt.PLACE_PATCH: "Farbfeld in der Fotobox an den Messort legen und aufnehmen",
     Prompt.SENSOR_DARK: "Dunkelwert messen (Beleuchtung aus)",
     Prompt.SENSOR_WHITE: "Weissen Untergrund an die Messposition legen",
     Prompt.SENSOR_PATCH: "Farbfeld der Referenzkarte an die Messposition legen",
@@ -159,6 +170,17 @@ class SelftestInfo:
 
 
 @dataclass(frozen=True)
+class PatchState:
+    """One patch of the reference list in the camera calibration from single patches."""
+
+    index: int  # position in the reference list, from 0
+    name: str
+    lab: Lab  # nominal colour
+    state: str  # "open" (not captured), "ok" or "saturated" (captured, but not usable)
+    delta_e: float | None = None  # residual after finishing, None if open or saturated
+
+
+@dataclass(frozen=True)
 class CalibrationInfo:
     """Progress of the guided calibration that is open (F53)."""
 
@@ -180,6 +202,16 @@ class CalibrationInfo:
     patches_total: int = 0
     # Camera
     residual_delta_e: float | None = None
+    # Camera from single patches (kind "camera_patches"). It also uses
+    # next_patch, next_patch_name, next_patch_lab, patches_measured,
+    # patches_total and residual_delta_e (the mean after finishing).
+    flat: str | None = None  # "pending", "done" or "skipped"
+    usable: int | None = None  # captured patches that count
+    needed: int | None = None  # how many the fit needs at least
+    can_finish: bool = False
+    patches: tuple[PatchState, ...] = ()
+    max_delta_e: float | None = None
+    saved: bool = False  # finished: the result is stored and in use
 
 
 @dataclass(frozen=True)
@@ -218,6 +250,8 @@ class Status:
     selftest: SelftestInfo | None = None
     calibration: CalibrationInfo | None = None
     model: ModelInfo | None = None
+    # Which camera calibration the dashboard offers first: "patches" or "card".
+    camera_calibration_default: str = "patches"
 
     @property
     def cup_total_ml(self) -> float:
