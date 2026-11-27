@@ -153,8 +153,8 @@ Diese Tabelle ist die Übersicht. **Jeden Schritt einzeln, mit Mengen, erwartete
 | Schritt | Was | Wozu | Voraussetzung |
 |---|---|---|---|
 | 1 | **Pumpen**, jeder Kanal einzeln, mit der echten Flüssigkeit | Fördermenge in ml/s und Nachlauf (F31) | Schläuche gefüllt, Messzylinder oder Waage |
-| 2 | **Kamera** mit der Referenzfarbkarte in der Fotobox | Korrekturmatrix Kamera nach CIELAB (F11) | feste Kameraeinstellungen stimmen: Weiss der Karte unter 240 |
-| 3 | **Farbsensor**: Dunkelwert, Weisswert, dann die Felder der Referenzkarte an der Messposition | Korrekturmatrix Sensor nach CIELAB (F41) | Sensor und Beleuchtung fest montiert, Sensor nicht in Sättigung |
+| 2 | **Kamera**: Weissbild der leeren Fotobox, dann Farbfeld um Farbfeld des Farbfächers am Messort (oder ein Bild einer Rasterkarte) | Korrekturmatrix Kamera nach CIELAB (F11) | feste Kameraeinstellungen stimmen: Weiss der Karte unter 240 |
+| 3 | **Farbsensor**: Dunkelwert, Weisswert, dann dieselben Farbfelder des Fächers an der Messposition | Korrekturmatrix Sensor nach CIELAB (F41) | Sensor und Beleuchtung fest montiert, Sensor nicht in Sättigung |
 | 4 | **Datenerfassung** (Ansicht Betriebsarten) | Datenpunkte für das Mischmodell (F51, F20) | Schritte 1 und 3 |
 | 5 | **Mischmodell** erstellen und prüfen | Rezepte berechnen (F20, T06) | genügend Datenpunkte |
 | 6 | **Selbsttest** | Gesamtprüfung (F52) | Schritte 1 bis 5 |
@@ -164,7 +164,7 @@ Vor Schritt 1 lohnt sich ein Blick auf die Werte aus `sensortest.py` und `kamera
 
 Ohne Kalibrierung bietet das Dashboard die betroffenen Funktionen nicht an: Erfassen braucht die Kamerakalibrierung, Mischen, Datenerfassung und Selbsttest brauchen die Sensorkalibrierung. Ohne Pumpenkalibrierung rechnet die Software mit 1,0 ml/s; das reicht zum Ausprobieren, nicht zum Mischen. Ohne Modell aus eigenen Datenpunkten rechnet sie mit geschätzten Koeffizienten; die Rezepte sind dann unbrauchbar.
 
-Die Herstellerwerte der Referenzkarte gehören als `data/referenzkarte.json` auf den Pi. Ohne diese Datei rechnet die Software mit Nennwerten.
+Die Sollwerte des Farbfächers gehören als `data/referenzkarte.json` auf den Pi (Format: `docs/kalibrierung.md`, Abschnitt «Die Referenz: der Farbfächer»). Ohne diese Datei rechnet die Software mit den Nennwerten einer Karte, die das Team nicht hat. Der Messort eines Farbfelds im Bild (`vision.patch_region`) wird am Gerät eingestellt.
 
 ## Testprotokoll (Kapitel 8)
 

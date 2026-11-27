@@ -25,10 +25,13 @@ Stand: Alle Aussagen gelten für den Code im Repository. Geprüft ist bisher nur
 |---|---|---|---|
 | A9 | Kamera: Korrekturmatrix Kamerawerte nach CIELAB (F11). | Kennlinie (gamma), Randabfall und eine Matrix 3×3 nach XYZ werden gemeinsam angepasst, danach Umrechnung nach CIELAB. | CIELAB ist nicht linear in den Kamerawerten; eine Matrix allein direkt nach CIELAB passt schlecht. Der Randabfall senkt die Abweichung im Simulator um rund ein Drittel. |
 | A10 | Sensor: Korrekturmatrix Sensorkanäle nach CIELAB (F41). | Normierung mit Dunkel- und Weisswert, Matrix 3×8 nach XYZ, danach CIELAB. Zwei Stufen der Ausgleichsrechnung mit leichter Bindung an einen idealen Sensor. Clear und NIR werden gemessen, aber nicht für die Farbe verwendet. | Gleicher Grund wie A9. Die Bindung hält die Matrix auch mit wenigen Feldern bestimmt. |
-| A11 | Kein Weisspunkt festgelegt. | Überall D65, 2-Grad-Normalbeobachter. Herstellerwerte der Karte für D50 werden einmal umgerechnet. | D65 ist der Weisspunkt von sRGB; die Eingabe als Hex oder RGB (F13) braucht so keine Farbanpassung. |
+| A11 | Kein Weisspunkt festgelegt. | Überall D65, 2-Grad-Normalbeobachter. Werte einer Referenz für D50 lassen sich einmal umrechnen; für den Beobachter gilt A42. | D65 ist der Weisspunkt von sRGB; die Eingabe als Hex oder RGB (F13) braucht so keine Farbanpassung. |
 | A12 | Drei bis fünf dominante Farben (F12). | Höchstens fünf. Hat der Gegenstand weniger verschiedene Farben, werden weniger geliefert; eine leere Fotobox ergibt keine und führt mit einem Hinweis zurück in den Leerlauf. | Drei Farben zu erzwingen hiesse, eine Farbe künstlich zu teilen. |
 | A13 | Pumpenkalibrierung: Pumpe läuft «feste Zeit», Software berechnet die Fördermenge (F53). | Lange und kurze Läufe wechseln sich ab (20 s und 5 s); aus allen Läufen werden Fördermenge **und** Nachlauf berechnet. | F31 verlangt die Fördermenge «inklusive Nachlauf». Erst zwei verschiedene Laufzeiten trennen die beiden. |
-| A14 | Karte «unter Fotobox-Beleuchtung aufnehmen» (F11). | Die Karte muss an einem festen, eingestellten Ort liegen (`vision.card_region`). Es gibt keine automatische Kartenerkennung. | Die Karte hat in der Fotobox ohnehin einen festen Platz; eine Erkennung wäre eine Fehlerquelle mehr. |
+| A14 | Karte «unter Fotobox-Beleuchtung aufnehmen» (F11). | Die Referenz muss an einem festen, eingestellten Ort liegen: ein einzelnes Farbfeld am Messort (`vision.patch_region`), eine Rasterkarte in `vision.card_region`. Es gibt keine automatische Erkennung. | Die Karte hat in der Fotobox ohnehin einen festen Platz; eine Erkennung wäre eine Fehlerquelle mehr. |
+| A41 | Referenzfarbkarte, für deren Felder der Hersteller CIELAB-Werte angibt (F11). | Die Referenz ist ein **RAL-Farbfächer** für Maler mit einzelnen Streifen, von der Schule geliehen. Die Kamera wird Feld um Feld kalibriert (ein Bild pro Farbfeld an einem festen Messort, davor ein Weissbild der leeren Fotobox), der Sensor danach mit denselben Streifen. Die Kalibrierung mit einem Bild einer Rasterkarte bleibt als zweiter Weg erhalten. Produkt des Fächers und Quelle seiner CIELAB-Werte: noch offen, wird in `docs/kalibrierung.md` eingetragen. | Der Fächer ist vorhanden, eine Karte mit Herstellerwerten hätte gekauft werden müssen. Ein Fächer hat kein Raster, das ein einzelnes Bild zeigen könnte. |
+| A42 | Kamera und Sensor auf derselben CIELAB-Skala (F11, F41); Zielfarbe auch als Hex, RGB oder CIELAB (F13). | RAL-Werte gelten für D65 und in der Regel den **10-Grad-Beobachter**. kleX rechnet mit D65 und dem **2-Grad-Beobachter**. Die Werte werden so eingetragen, wie die Quelle sie nennt. Folge: Erfassen mit der Kamera und Messen mit dem Sensor bleiben untereinander stimmig (beide lernen vom selben Fächer). Eine direkt eingegebene Zielfarbe liegt dagegen auf der Skala des 2-Grad-Beobachters und damit leicht neben der Skala des Fächers. | Zwischen den beiden Beobachtern lässt sich nur mit den Spektren der Farbfelder umrechnen, und die liegen nicht vor. Die Grösse des Unterschieds ist nicht gemessen; sie hängt von der Farbe ab. |
+| A43 | Bekannte Werte der Referenz (F11, F41). | Die Sollwerte sind Nennwerte. Gedruckte Farbfelder weichen etwas davon ab und bleichen mit den Jahren aus; ein glänzender Fächer spiegelt die Beleuchtung. Die Software prüft jedes Feld auf «einfarbig» (ein Glanzlicht fällt so auf), zeigt nach der Kalibrierung die Abweichung jedes Felds und lässt einzelne Felder wiederholen oder entfernen. Leuchtfarben und Metallic-Töne werden nicht verwendet. | Der Zustand des geliehenen Fächers ist nicht bekannt. Eine Abweichung der Referenz verschiebt Kamera und Sensor gemeinsam; sie schadet dem Mischen weniger als der absoluten Farbtreue. |
 
 ### Abläufe und Sicherheit
 
@@ -48,7 +51,7 @@ Stand: Alle Aussagen gelten für den Code im Repository. Geprüft ist bisher nur
 
 | Nr. | Pflichtenheft | Umsetzung | Grund |
 |---|---|---|---|
-| A24 | Python auf Raspberry Pi OS. | Entwickelt und geprüft mit Python 3.12 und 3.13. Auf dem Pi läuft **Python 3.13**, die Version des aktuellen Raspberry Pi OS (Debian 13). | picamera2 ist an die Python-Version des Systems gebunden und lässt sich nicht getrennt installieren. Die automatische Prüfung im Repository läuft deshalb mit beiden Versionen. |
+| A24 | Python auf Raspberry Pi OS. | Entwickelt und geprüft mit Python 3.12 und 3.13. Auf dem Pi läuft **Python 3.13**, die Version des aktuellen Raspberry Pi OS (Debian 13). Das Repository legt keine Version fest (keine Datei `.python-version` mehr): Die Umgebung des Geräts baut `deploy/python-env.sh` auf dem Python des Systems. | picamera2 ist an die Python-Version des Systems gebunden und lässt sich nicht getrennt installieren. Mit der früheren Festlegung auf 3.12 hätte uv die Umgebung auf dem Pi ohne die Systempakete neu gebaut, und die Kamera-Bibliothek hätte gefehlt. Die automatische Prüfung läuft deshalb mit beiden Versionen und baut zusätzlich die Umgebung des Geräts (Aufgabe `device-env`). |
 | A25 | Bibliotheken: picamera2, OpenCV, NumPy, SciPy, scikit-learn, colour-science, FastAPI, SQLite. | Zusätzlich smbus2 (I2C), gpiozero und lgpio (GPIO), spidev (SPI), uvicorn und websockets (Webserver und Live-Verbindung), im Dashboard React und die Schrift Instrument Sans. | Ohne die Treiberbibliotheken sind PCA9685, AS7341, Not-Aus, Rührer und Display auf dem Pi nicht ansprechbar. FastAPI braucht uvicorn, um zu laufen, und websockets für die Live-Statusverbindung. Vollständige Liste mit Lizenz im README, Abschnitt 11. |
 | A26 | Fünf Module (Kapitel 4.2). | Fünf Module und ein sechstes Paket `klex/protokoll` für das Testprotokoll. | Das Protokollprogramm gehört zu keinem der fünf und soll von ihnen getrennt bleiben. |
 | A27 | Sicherung «im Projektordner und im GitHub-Repository» (Q05). | Der Pi sichert täglich in ein lokales Archiv. Die Kopie in Projektordner und GitHub macht das Team von Hand. | Der Pi hat im Betrieb kein Internet (eigenes WLAN, F02). |
@@ -58,7 +61,8 @@ Stand: Alle Aussagen gelten für den Code im Repository. Geprüft ist bisher nur
 | A36 | Dashboard im Browser des Laptops (F02). | Das Dashboard ist eine eigene Anwendung in TypeScript (React). Die gebaute Fassung liegt im Repository und wird vom Pi ausgeliefert, samt Schrift. | Der Pi hat im Betrieb kein Internet; nichts darf von aussen geladen werden. |
 | A37 | Feste Adresse im eigenen WLAN (F02). | `http://10.42.0.1`, Port 80, vom Dienst gesetzt. Von Hand gestartet lauscht die Software auf Port 8000. | Eine Adresse ohne Portangabe ist am einfachsten einzutippen. Am Pi noch zu bestätigen. |
 | A38 | Beleuchtung der Fotobox (F01, F11). | Die Software schaltet und prüft die Beleuchtung nicht. Sie nimmt an, dass das Licht mit der Versorgung an ist und gleich bleibt. | Im Pflichtenheft ist kein Schaltausgang dafür vorgesehen. Ein ausgeschaltetes Licht zeigt sich nur als dunkles Bild, nicht als Störung; die Bedienungsanleitung verlangt die Kontrolle vor dem Erfassen. |
-| A39 | Rührer schaltbar (F33). | Schaltsignal an GPIO 17, ein mit HIGH. Das Relaismodul muss mit HIGH einschalten und einen Pull-down am Eingang haben. | Solange der Pi hochfährt, ist der Pin nicht gesetzt. Viele günstige Relaisplatinen schalten mit LOW ein; der Rührer würde dann beim Einschalten laufen (F06). |
+| A44 | Beleuchtung der Fotobox: LED mit hohem CRI (Kostenliste, Kapitel 6). | Vorgesehen ist ein **LED-Streifen mit USB-Anschluss ohne Angabe des CRI**. | Das Bauteil ist vorhanden und günstig. Folge: Farben, die das Licht schlecht wiedergibt, unterscheidet die Kamera schlechter, und eine Kalibrierung gilt nur für genau dieses Licht (Q02). Ob es genügt, zeigen der Restfehler der Kamerakalibrierung und T04 am Gerät. |
+| A39 | Rührer schaltbar (F33); Teileliste (Kapitel 6). | Ein **Relaismodul** schaltet den Rührer, Schaltsignal an GPIO 17, ein mit HIGH. Das Modul muss mit HIGH einschalten und einen Pull-down am Eingang haben. Es steht nicht in der Teileliste des Pflichtenhefts und kommt dazu. | Das Pflichtenheft nennt die Rührplatte «schaltbar», aber kein Bauteil dafür; der Pi kann sie nicht direkt schalten. Solange der Pi hochfährt, ist der Pin nicht gesetzt: Viele günstige Relaisplatinen schalten mit LOW ein, der Rührer würde dann beim Einschalten laufen (F06). |
 
 ### Tests (Kapitel 8)
 
@@ -92,7 +96,8 @@ Diese Werte stehen nicht im Pflichtenheft. Alle liegen in `klex/config.py` und l
 | `sensor.calibration_ridge` | 0,001 | Bindung der Sensormatrix an den idealen Sensor (A10) |
 | `camera.*` (Belichtung, Verstärkung, Farbverstärkung, Fokus) | siehe Datei | Platzhalter, bis die Fotobox steht |
 | `camera.repeat_patches`, `repeat_captures` | 6, 5 | Felder und Aufnahmen in T04 (Zahlen aus dem Testplan) |
-| `vision.*` (ausser `min_colours`, `max_colours`) | siehe Datei | Arbeitswerte der Bildverarbeitung: Lage der Karte, Glättung, Hintergrund, Zusammenlegen ähnlicher Farben |
+| `vision.*` (ausser `min_colours`, `max_colours`) | siehe Datei | Arbeitswerte der Bildverarbeitung: Messort eines Farbfelds (`patch_region`, am Gerät einzustellen), Lage einer Karte, Raster und Toleranz des Weissbilds, Glättung, Hintergrund, Zusammenlegen ähnlicher Farben |
+| `control.camera_calibration_default` | `patches` | welche Kamerakalibrierung das Dashboard zuerst anbietet: einzelne Farbfelder oder Rasterkarte |
 | `model.train_fraction` | 0,8 | Anteil der Datenpunkte für das Training (F20 nennt keine Zahl) |
 | `model.split_seed`, `min_data_points` | 0, 10 | Aufteilung und Mindestzahl der Datenpunkte |
 | `model.mlp_hidden_units`, `mlp_alpha` | 12, 0,01 | Grösse und Dämpfung des Netzes |
@@ -115,7 +120,8 @@ Im Code selbst stehen daneben einige feste Zahlen des Rechenverfahrens, die kein
 | Wägezelle als Rückfallebene der Dosierung (F34, Kann) | Kann-Anforderung; wird erst geprüft, wenn T03 am Gerät die Toleranz nicht erfüllt |
 | Stabrührer (F35, Kann) | Kann-Anforderung |
 | Automatische Reinigung | nicht Teil des Produkts (Kapitel 5.5) |
-| Automatische Erkennung der Lage der Referenzkarte | A14 |
+| Automatische Erkennung der Lage der Referenz (Karte oder Farbfeld) | A14 |
+| Umrechnung der Referenzwerte vom 10-Grad- auf den 2-Grad-Beobachter | A42: ohne Spektren nicht möglich |
 | Automatische Kopie der Sicherung nach GitHub | A27 |
 | Schalten und Überwachen der Beleuchtung der Fotobox | A38 |
 | Herunterfahren des Pi aus dem Dashboard | nicht verlangt; Ausschalten siehe `docs/bedienung.md`, Abschnitt 11 |
@@ -129,6 +135,8 @@ Im Code selbst stehen daneben einige feste Zahlen des Rechenverfahrens, die kein
 - **Der Rührer.** Bauteil und Schaltung sind noch offen (vorgesehen: gekaufter Magnetrührer für 5 V mit Drehknopf, über ein Relaismodul geschaltet, A39). Zu bestätigen: dass er von selbst mit derselben Drehzahl wieder anläuft, wenn die 5 V zurückkommen. Rühr- und Beruhigungszeit sind Annahmen und werden aus den gemessenen Anlauf- und Auslaufzeiten gesetzt.
 - **Die Optik des Bechers.** Ob Wasser die gemessene Farbe aufhellt, zeigt erst die Datenerfassung am Gerät (A1). Die Software ist für beide Fälle im Simulator geprüft.
 - **Alle Grenzwerte und Zeiten.** Die Messwerte der Protokolleinträge aus dem Simulator (Streuungen, Delta E, Zeiten) sagen nichts über das echte Gerät. Sie zeigen nur, dass die Abläufe und die Auswertung stimmen.
+- **Die Referenz.** Der RAL-Farbfächer, seine CIELAB-Werte und ihre Quelle liegen noch nicht vor (A41 bis A43). Alle Zahlen zur Farberkennung stammen aus dem Simulator mit den Nennwerten einer anderen Karte.
+- **Der Messort eines Farbfelds** (`vision.patch_region`) und die Beleuchtung der Fotobox (A44).
 - **Die Form der Kamerakorrektur** (A9) und alle Arbeitswerte der Bildverarbeitung: im Simulator gewählt, am Gerät mit einem echten Bild der Karte zu wiederholen.
 - **Schatten und Glanz**: Der Simulator kennt keinen Schatten des Gegenstands in der Fotobox und keinen Glanz auf der Flüssigkeit.
 
@@ -152,10 +160,10 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | ID | Prio | Stand | Bemerkung |
 |---|---|---|---|
 | F10 | Muss | wartet | feste Einstellungen und ihre Kontrolle gebaut; ob die Kamera sie hält, zeigt nur das Gerät |
-| F11 | Muss | Simulation | A9, A14 |
+| F11 | Muss | Simulation | beide Wege (einzelne Farbfelder, Rasterkarte) in Simulation getestet; A9, A14, A41 bis A43. Am Gerät offen: Messort, Fächer, seine Werte |
 | F12 | Muss | Simulation | A12 |
-| F13 | Muss | Simulation | Eingabe im Dashboard als Hex, RGB oder CIELAB |
-| F14 | Soll | Simulation | T04; Wert am Gerät offen |
+| F13 | Muss | Simulation | Eingabe im Dashboard als Hex, RGB oder CIELAB; Skala gegenüber dem Fächer: A42 |
+| F14 | Soll | Simulation | T04 in beiden Varianten (Farbfeld um Farbfeld, oder Karte); Wert am Gerät offen |
 
 ### Mischmodell und Rezeptberechnung
 
@@ -183,7 +191,7 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | ID | Prio | Stand | Bemerkung |
 |---|---|---|---|
 | F40 | Muss | Simulation | Mittelung in Simulation getestet; Sensortreiber, Lage und Abschirmung warten auf das Gerät |
-| F41 | Muss | Simulation | A10 |
+| F41 | Muss | Simulation | A10; dieselbe Referenz wie die Kamera, mit dem Fächer in einem zweiten Durchgang (A41 bis A43) |
 | F42 | Muss | Simulation | CIEDE2000 aus colour-science |
 | F43 | Muss | Simulation | A5 |
 | F44 | Muss | Simulation | A7, A8, T08 |
@@ -197,7 +205,7 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | F50 | Muss | Simulation | T14 |
 | F51 | Muss | Simulation | A22, T15 |
 | F52 | Soll | Simulation | A21, T15; Zusammenfassung im Dashboard |
-| F53 | Muss | Simulation | geführte Abläufe für Pumpen, Kamera, Sensor im Dashboard, mit Datum gespeichert |
+| F53 | Muss | Simulation | geführte Abläufe für Pumpen, Kamera (Rasterkarte) und Sensor im Dashboard, mit Datum gespeichert. Kamera aus einzelnen Farbfeldern: Ablauf in der Steuerung und Adressen des Webservers gebaut und getestet, die Ansicht im Dashboard ist in Arbeit |
 
 ### Sicherheit und Störungen
 
@@ -221,6 +229,6 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | Q01 | Soll | Simulation | T14: Erstmischung im Simulator 64 s; hängt am Gerät von Fördermenge und Rührzeit ab |
 | Q02 | Muss | Simulation | Softwareteil: feste Einstellungen, Kalibrierung mit Datum, Neukalibrierung jederzeit. Die unveränderte Lage ist Mechanik |
 | Q03 | Muss | wartet | kein eigener Code: Alle Tests lassen sich mit `klex.protokoll` nach dem Einbau wiederholen |
-| Q04 | Muss | wartet | Dienst und Installationsskript gebaut, am Pi zu prüfen |
-| Q05 | Muss | wartet | tägliche Sicherung gebaut, am Pi zu prüfen; A27. Der Ordner des Testprotokolls ist noch nicht in der Sicherung |
+| Q04 | Muss | wartet | Dienst und Installationsskript gebaut; der Bau der Python-Umgebung wird bei jedem Push nachgestellt (`device-env`), der Dienst selbst ist nur am Pi prüfbar |
+| Q05 | Muss | wartet | tägliche Sicherung gebaut (Datenbank, Modelle, Berichte, Testprotokoll, Einstellungen, Referenzwerte), am Pi zu prüfen; A27 |
 | Q06 | Soll | Simulation | T13: im Simulator wenige Millisekunden vom Melden der Steuerung bis zum Anschluss des Dashboards; über das WLAN des Pi offen |

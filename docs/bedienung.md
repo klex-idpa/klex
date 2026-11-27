@@ -126,7 +126,7 @@ Immer denselben Bechertyp verwenden und ihn an dieselbe Stelle setzen: Die Messu
 
 **Datenerfassung** und **Mischmodell neu erstellen** beschreibt `docs/kalibrierung.md`, Abschnitte 4 und 5.
 
-**Selbsttest.** Prüft das ganze Gerät mit Farben der Referenzkarte, die im erreichbaren Farbraum liegen (Standard drei).
+**Selbsttest.** Prüft das ganze Gerät mit Farben der Referenz (Felder des Farbfächers aus `data/referenzkarte.json`), die im erreichbaren Farbraum liegen (Standard drei).
 
 1. Ansicht Betriebsarten, Abschnitt Selbsttest: «Anzahl Zielfarben» wählen, «Selbsttest starten». Das Gerät wählt die Zielfarben und nennt sie.
 2. Leeren Becher einsetzen, «Becher gewechselt, mischen». Das Gerät mischt die erste Zielfarbe wie in Abschnitt 4.
@@ -161,7 +161,7 @@ Keine Störungen, aber Hinweise des Geräts:
 |---|---|
 | Zielfarbe nicht erreichbar | Abschnitt 4, Schritt 3 |
 | Kein Gegenstand erkannt | Fotobox leer, oder der Gegenstand hat die Farbe des Bodens |
-| Die Referenzkarte ist nicht auswertbar | `docs/kalibrierung.md`, Abschnitt 2 |
+| Das Weissbild ist nicht brauchbar; Das Farbfeld ist nicht auswertbar; Die Kalibrierung lässt sich nicht berechnen; Die Referenzkarte ist nicht auswertbar | Hinweise der Kamerakalibrierung: `docs/kalibrierung.md`, Abschnitt 2 |
 | Das Modell wurde nicht neu erstellt: zu wenig Datenpunkte | zuerst Datenpunkte erfassen |
 | Gespeicherte Kalibrierung ist ungültig, bitte neu kalibrieren | die Kalibrierung stammt von einer älteren Softwareversion |
 | «Kamera nicht kalibriert» oder «Sensor nicht kalibriert» unter einer gesperrten Schaltfläche | die Kalibrierung dazu fehlt: Erfassen braucht die Kamera, Mischen, Datenerfassung und Selbsttest brauchen den Sensor |
