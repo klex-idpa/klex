@@ -59,18 +59,40 @@ def _rgb_basis() -> np.ndarray:
 _RGB_BASIS = _rgb_basis()
 
 
-def liquid_transmittance(volumes_ml: np.ndarray) -> tuple[np.ndarray, float]:
+OPTICS_SHARES = "shares"
+OPTICS_PATH = "path"
+OPTICS_MODES = (OPTICS_SHARES, OPTICS_PATH)
+
+
+def liquid_transmittance(
+    volumes_ml: np.ndarray, mode: str = OPTICS_SHARES, reference_ml: float = 50.0
+) -> tuple[np.ndarray, float]:
     """Band transmittance (8 values) and NIR transmittance of a mix.
 
-    Absorbance adds up with the share of each liquid (Beer-Lambert). An empty
-    cup shows the white ground.
+    Absorbance adds up over the liquids (Beer-Lambert). What counts as the
+    concentration depends on ``mode``:
+
+    ``shares``: the share of each liquid in the cup. Colour depends on the
+    composition only, water lightens the mix.
+
+    ``path``: the amount of each liquid in the light path. The sensor looks
+    from above through the whole depth of a cylindrical cup onto a white
+    floor, so more liquid means a longer path. Water makes the cup deeper
+    without removing any dye from the path, and the reading stays the same.
+    The absorbance table applies to ``reference_ml`` of one liquid, so both
+    modes agree for a cup holding exactly ``reference_ml``.
+
+    An empty cup shows the white ground in both modes.
     """
-    total = float(np.sum(volumes_ml))
+    if mode not in OPTICS_MODES:
+        raise ValueError(f"unknown optics mode: {mode!r}")
+    volumes = np.asarray(volumes_ml, dtype=float)
+    total = float(np.sum(volumes))
     if total <= 0:
         return np.ones(len(_WAVELENGTHS)), 1.0
-    fractions = np.asarray(volumes_ml, dtype=float) / total
-    spectral = 10.0 ** -(fractions @ LIQUID_ABSORBANCE)
-    nir = float(10.0 ** -(fractions @ LIQUID_ABSORBANCE_NIR))
+    amounts = volumes / (total if mode == OPTICS_SHARES else reference_ml)
+    spectral = 10.0 ** -(amounts @ LIQUID_ABSORBANCE)
+    nir = float(10.0 ** -(amounts @ LIQUID_ABSORBANCE_NIR))
     return spectral, nir
 
 
@@ -94,9 +116,11 @@ def bands_to_lab(spectral: np.ndarray) -> np.ndarray:
     return xyz_to_lab(_XYZ_WEIGHTS @ np.asarray(spectral, dtype=float))
 
 
-def mix_lab(volumes_ml: np.ndarray) -> np.ndarray:
+def mix_lab(
+    volumes_ml: np.ndarray, mode: str = OPTICS_SHARES, reference_ml: float = 50.0
+) -> np.ndarray:
     """Ground truth colour of a perfectly stirred mix."""
-    spectral, _ = liquid_transmittance(np.asarray(volumes_ml, dtype=float))
+    spectral, _ = liquid_transmittance(np.asarray(volumes_ml, dtype=float), mode, reference_ml)
     return bands_to_lab(spectral)
 
 

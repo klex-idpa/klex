@@ -33,6 +33,17 @@ class SimConfig:
     seed: int = 1
     speed: float = 0.0  # 0: instant virtual time, otherwise factor on real time
 
+    # How the cup content turns into colour, see optics.liquid_transmittance.
+    # "shares": colour depends on the composition only (what the Pflichtenheft
+    # assumes). "path": colour depends on the amount of dye under the sensor,
+    # so water does not lighten. Which one the real cup follows is not known
+    # before the first mixing trials, so the software can be tried on both.
+    optics: str = optics.OPTICS_SHARES
+
+    def __post_init__(self) -> None:
+        if self.optics not in optics.OPTICS_MODES:
+            raise ValueError(f"optics must be one of {optics.OPTICS_MODES}, not {self.optics!r}")
+
     # Pumps: the true flow differs from nominal per channel, every stop lets
     # a little more run out, and no two runs are exactly alike.
     flow_error: tuple[float, ...] = (0.04, -0.03, 0.06, -0.05, 0.02)
@@ -77,6 +88,9 @@ class SimWorld:
         self.clock.on_step(self._step)
         self.rng = np.random.default_rng(self.config.seed)
 
+        # In "path" mode the absorbance table applies to a cup holding the
+        # first mix volume, so both modes show the same first mix.
+        self._optics_reference_ml = self.settings.mixing.first_mix_ml
         nominal = self.settings.dosing.nominal_flow_ml_per_s
         self.true_flow_ml_per_s = nominal * (1.0 + np.array(self.config.flow_error))
 
@@ -160,7 +174,11 @@ class SimWorld:
 
     def true_lab(self) -> Lab:
         """Colour the cup content has once it is perfectly stirred."""
-        return Lab.from_array(optics.mix_lab(np.array(self.cup_volumes())))
+        return Lab.from_array(
+            optics.mix_lab(
+                np.array(self.cup_volumes()), self.config.optics, self._optics_reference_ml
+            )
+        )
 
     def estop_pressed(self) -> bool:
         with self.lock:
@@ -213,7 +231,9 @@ class SimWorld:
                     spectral, nir = optics.surface_reflectance(self._sensor_target.as_array())
                 else:
                     seen = self._cup.mixed + self._cup.unmixed * np.array(cfg.unmixed_visibility)
-                    spectral, nir = optics.liquid_transmittance(seen)
+                    spectral, nir = optics.liquid_transmittance(
+                        seen, cfg.optics, self._optics_reference_ml
+                    )
                 relative = np.array([*spectral, float(np.mean(spectral)), nir])
                 signal = white * relative
             noise_rel = cfg.sensor_noise + cfg.turbulence_noise * self._turbulence

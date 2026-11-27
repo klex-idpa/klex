@@ -20,8 +20,10 @@ from klex.hal.sim.scene import CardScene, ObjectScene, Scene
 from klex.hal.sim.world import SimConfig, SimWorld
 
 ENV_SIM_SPEED = "KLEX_SIM_SPEED"
+ENV_SIM_OPTICS = "KLEX_SIM_OPTICS"
 
 __all__ = [
+    "ENV_SIM_OPTICS",
     "ENV_SIM_SPEED",
     "CardScene",
     "ObjectScene",
@@ -46,11 +48,17 @@ def create_sim_hardware(
 ) -> SimHardware:
     """Build a simulated device. Nothing is initialised yet (F06).
 
-    Without ``config`` the speed comes from ``KLEX_SIM_SPEED``: unset or 0 is
-    instant virtual time, 1 is real time, 10 is ten times faster.
+    Without ``config`` two environment variables shape the device:
+    ``KLEX_SIM_SPEED`` (unset or 0 is instant virtual time, 1 is real time,
+    10 is ten times faster) and ``KLEX_SIM_OPTICS`` (``shares``, the default,
+    or ``path``, see ``SimConfig.optics``). An explicit ``config`` wins.
     """
     if config is None:
-        config = replace(SimConfig(), speed=float(os.environ.get(ENV_SIM_SPEED, "0") or 0))
+        config = replace(
+            SimConfig(),
+            speed=float(os.environ.get(ENV_SIM_SPEED, "0") or 0),
+            optics=os.environ.get(ENV_SIM_OPTICS, "").strip().lower() or SimConfig().optics,
+        )
     world = SimWorld(settings, config)
     return SimHardware(
         clock=world.clock,
