@@ -237,6 +237,8 @@ Dashboard und Statusdisplay zeigen eine Störung auf Deutsch («Störung Farbsen
 | Anzeige (Dashboard) | Technische Meldung | Ursache und Abhilfe |
 |---|---|---|
 | Störung Pumpen: keine Antwort | `pumps: missing` | PCA9685 antwortet nicht: I2C-Kabel, 3,3 V, `/usr/sbin/i2cdetect -y 1` |
+| Die Pumpen lassen sich nicht sicher abschalten. Sofort Not-Aus drücken ... | `pumps: stuck (...)` | der Treiber konnte nicht bestätigen, dass der Ausgang aus ist. Not-Aus gedrückt lassen, Versorgung trennen, I2C-Kabel und PCA9685 prüfen (`docs/bedienung.md`, «Ausgang lässt sich nicht abschalten») |
+| Der Rührer lässt sich nicht sicher abschalten. Sofort Not-Aus drücken ... | `stirrer: stuck (...)` | Relais oder Schaltausgang klemmt: wie oben, dann Relais und Kabel an GPIO 17 prüfen |
 | Störung Farbsensor: keine Antwort | `sensor: missing` | AS7341 antwortet nicht: Kabel, Adresse 0x39 |
 | Störung Farbsensor: fehlerhafte Antwort | `sensor: io (AS7341 saturated ...)` | zu hell: `sensor.gain` oder `sensor.led_current_ma` senken |
 | Störung Kamera: keine Antwort | `camera: missing` | Flachbandkabel prüfen; `rpicam-hello --list-cameras` zeigt, ob das System die Kamera sieht |
