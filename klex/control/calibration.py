@@ -8,8 +8,9 @@ calibration and carries its date.
 
 from __future__ import annotations
 
-from klex.api.db import CalibrationKind
+from klex.api.db import CalibrationKind, EventKind
 from klex.config import N_CHANNELS
+from klex.control import texts
 from klex.control.core import CommandError
 from klex.control.modes import ModesMixin
 from klex.control.sessions import (
@@ -119,8 +120,10 @@ class CalibrationMixin(ModesMixin):
             result = self.vision.calibrate(frame, self.card)
         except ValueError as exc:
             # A misplaced or wrong card: say why and let the user try again.
+            # The user reads German; the technical text goes to the log.
             result = None
-            message = f"Die Referenzkarte ist nicht auswertbar ({exc})."
+            message = texts.card_problem(str(exc))
+            self._log_event(EventKind.INFO, message, details={"error": str(exc)})
         with self._lock:
             session.result = result
             self._message = message

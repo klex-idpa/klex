@@ -354,10 +354,7 @@ class Core:
             if not self._started or self._closed:
                 raise CommandError("Die Steuerung läuft nicht.")
             if command not in self._allowed():
-                raise CommandError(
-                    f"Der Befehl «{command.value}» ist im Zustand "
-                    f"{self._machine.state.value} nicht möglich."
-                )
+                raise CommandError(texts.command_refused(command.value, self._machine.state.value))
             self._heartbeat_at = self.hw.clock.now()
             self._message = None
             yield
@@ -698,7 +695,8 @@ class Core:
                 # through the calibration flow, it is no reason to refuse to start.
                 self._log_event(
                     EventKind.INFO,
-                    f"Gespeicherte Kalibrierung ({kind.value}) ist ungültig, bitte neu kalibrieren",
+                    f"Gespeicherte Kalibrierung ({texts.CALIBRATION_TEXT[kind.value]}) "
+                    "ist ungültig, bitte neu kalibrieren",
                     details={"error": str(exc)},
                 )
                 continue
