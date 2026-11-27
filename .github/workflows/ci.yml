@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.12 is the development version, 3.13 is what Raspberry Pi OS ships.
+        # 3.13 is what Raspberry Pi OS ships; 3.12 stays supported.
         python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,38 @@ jobs:
         run: uv run ruff format --check .
       - name: Test
         run: uv run pytest
+
+  device-env:
+    # The device environment sits on the system Python (3.13 on Raspberry Pi
+    # OS) with system site packages. This job runs the script the Pi runs and
+    # then the uv commands a person might type there: none of them may rebuild
+    # .venv on another Python or drop the system packages.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Interpreters like on a developer machine and on the Pi
+        run: uv python install 3.12 3.13
+      - name: Build the device environment on 3.13
+        run: KLEX_PYTHON="$(uv python find 3.13)" ./deploy/python-env.sh
+      - name: Build again (idempotent)
+        run: KLEX_PYTHON="$(uv python find 3.13)" ./deploy/python-env.sh
+      - name: Plain uv commands keep the environment
+        run: |
+          check() {
+            grep -q '^include-system-site-packages = true' .venv/pyvenv.cfg
+            test "$(.venv/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "3.13"
+          }
+          check
+          uv sync --locked --no-dev
+          check
+          uv run --no-dev python -c "import klex"
+          check
+          .venv/bin/python -m klex.protokoll liste
+          KLEX_HW=sim .venv/bin/python -c "from klex.hal import create_hardware; assert create_hardware().initialise() == []"
 
   dashboard:
     # The Pi has no Node, so the built dashboard is committed under

@@ -188,7 +188,7 @@ Das Display kann keine Störung melden: Bleibt es dunkel, während das Dashboard
 
 Nach jeder Kalibrier- oder Testsitzung sichern und das Archiv in den Projektordner legen. Zurückspielen: `docs/installation.md`, Abschnitt Datensicherung.
 
-**Testprotokoll.** Die Einträge des Protokollprogramms liegen in `data/protokoll/`. Dieser Ordner ist nicht Teil der täglichen Sicherung: nach jeder Testsitzung mit `scp -r <Benutzer>@10.42.0.1:klex/data/protokoll ./` auf den Laptop holen.
+**Testprotokoll.** Die Einträge des Protokollprogramms liegen in `data/protokoll/` und sind Teil der täglichen Sicherung.
 
 ## 11. Ausschalten
 

@@ -52,16 +52,10 @@ uv --version
 
 step "Python-Umgebung"
 # Built on the system Python with its site packages, so that picamera2,
-# libcamera, gpiozero, lgpio, spidev and smbus2 from apt are visible.
+# libcamera, gpiozero, lgpio, spidev and smbus2 from apt are visible. The
+# script pins the interpreter for uv and checks the result.
+"$DIR/deploy/python-env.sh"
 cd "$DIR"
-if [ ! -f .venv/pyvenv.cfg ] || ! grep -q '^include-system-site-packages = true' .venv/pyvenv.cfg; then
-    uv venv --clear --python /usr/bin/python3 --system-site-packages .venv
-fi
-if ! uv sync --locked --no-dev; then
-    echo "uv sync ist fehlgeschlagen. Passt die Python-Version des Systems" >&2
-    echo "($(/usr/bin/python3 --version)) zu requires-python in pyproject.toml?" >&2
-    exit 1
-fi
 .venv/bin/python - <<'PY'
 import importlib
 

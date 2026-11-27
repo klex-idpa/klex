@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copies calibrations, models, logs and settings out of the data directory
+# Copies calibrations, models, logs, test protocol entries and settings out of the data directory
 # into one dated archive (Q05). Runs daily through klex-backup.timer and can
 # be started by hand:
 #
@@ -46,7 +46,7 @@ target.close()
 source.close()
 PY
 fi
-for item in models exports klex.toml referenzkarte.json; do
+for item in models exports protokoll klex.toml referenzkarte.json; do
     if [ -e "$DATA/$item" ]; then
         cp -a "$DATA/$item" "$WORK/$NAME/"
     fi
