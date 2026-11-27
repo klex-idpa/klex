@@ -14,6 +14,7 @@ module (or on the gate of the MOSFET) that keeps the stirrer off.
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from typing import Protocol
 
 from klex.config import Settings
@@ -134,7 +135,13 @@ class RealStirrer:
             try:
                 self._switch.prepare()
             except Exception as exc:
-                raise HardwareFault(fault_from(self.component, exc, "initialise")) from exc
+                fault = fault_from(self.component, exc, "initialise")
+                # STUCK only if the stirrer may be on. A switch that is merely
+                # missing at start has never driven the stirrer.
+                if self._off_failed or self._on:
+                    self._off_failed = True
+                    fault = replace(fault, kind=FaultKind.STUCK)
+                raise HardwareFault(fault) from exc
             self._on = False
             self._off_failed = False
             self._armed = True
@@ -154,7 +161,10 @@ class RealStirrer:
             except Exception as exc:
                 self._off_failed = not self._switch.try_off()
                 self._on = False
-                raise HardwareFault(fault_from(self.component, exc, "switch on")) from exc
+                fault = fault_from(self.component, exc, "switch on")
+                if self._off_failed:
+                    fault = replace(fault, kind=FaultKind.STUCK)
+                raise HardwareFault(fault) from exc
             self._on = True
 
     def off(self) -> None:
@@ -164,7 +174,8 @@ class RealStirrer:
                 self._switch.set(False)
             except Exception as exc:
                 self._off_failed = True
-                raise HardwareFault(fault_from(self.component, exc, "switch off")) from exc
+                fault = fault_from(self.component, exc, "switch off")
+                raise HardwareFault(replace(fault, kind=FaultKind.STUCK)) from exc
 
     def safe_stop(self) -> None:
         with self._lock:
@@ -178,7 +189,7 @@ class RealStirrer:
             if self._off_failed:
                 return Fault(
                     self.component,
-                    FaultKind.IO,
+                    FaultKind.STUCK,
                     "the stirrer could not be switched off, the hardware cut-off must be used",
                 )
             self._switch.probe()

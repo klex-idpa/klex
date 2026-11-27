@@ -120,7 +120,13 @@ class SimWorld:
         self._set_estop(False)
 
     def inject_fault(self, component: Component, kind: FaultKind = FaultKind.MISSING) -> None:
-        """Make a component fail from now on (F63)."""
+        """Make a component fail from now on (F63).
+
+        ``FaultKind.STUCK`` cannot be injected: it is the consequence of a
+        failed switch-off. Use ``jam_output`` to make that happen.
+        """
+        if kind is FaultKind.STUCK:
+            raise ValueError("STUCK follows from a failed switch-off, use jam_output()")
         with self.lock:
             self._faults[component] = kind
 

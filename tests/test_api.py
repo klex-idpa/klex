@@ -651,6 +651,10 @@ def test_simulator_routes_act_on_the_virtual_world(rig, client):
     assert status["state"] == "Abbruch" and status["fault"]["source"] == "sensor"
     assert rig.hw.world.total_volume() == 0.0  # stopped before a pump ran (F63)
     assert client.post("/api/sim/fault", json={"component": "sensor"}).json()["faults"] == {}
+    # STUCK follows from a jammed output (/api/sim/jam) and cannot be injected.
+    stuck = client.post("/api/sim/fault", json={"component": "pumps", "kind": "stuck"})
+    assert stuck.status_code == 422
+    assert client.get("/api/sim").json()["faults"] == {}
 
 
 def patch_flow(rig, client, name: str, body: dict | None = None) -> dict:

@@ -305,8 +305,12 @@ def test_card_route_refuses_a_plain_list(hw, settings, vision, shoot, patches):
             call()
         assert caught.value.reason == "no_layout" and caught.value.patch is None
         assert isinstance(caught.value, ValueError)
-    # Control has no sentence for the new reason yet and falls back to the plain one.
-    assert texts.card_problem(caught.value) == "Die Referenzkarte ist nicht auswertbar."
+    # Control explains the new reason and points to the single-patch route.
+    assert texts.card_problem(caught.value) == (
+        "Die Referenzkarte ist nicht auswertbar: die geladene Referenz ist eine Liste "
+        "einzelner Farbfelder ohne Raster, bitte die Kamerakalibrierung mit Einzelfeldern "
+        "verwenden."
+    )
 
     # The single-patch route takes the patches of either kind of reference.
     for reference in (fan, grid):

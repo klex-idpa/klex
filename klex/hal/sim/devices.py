@@ -67,8 +67,21 @@ class _SimDevice:
         raise HardwareFault(fault)
 
 
-def _stuck(component: Component, doing: str) -> Fault:
+def _no_response(component: Component, doing: str) -> Fault:
+    """A command reached an output that does not react (a jammed output)."""
     return Fault(component, FaultKind.IO, f"{doing}: the output does not respond")
+
+
+def _stuck(component: Component, doing: str) -> Fault:
+    """A switch-off was tried and failed: the actuator may still run."""
+    return Fault(component, FaultKind.STUCK, f"{doing}: the output could not be switched off")
+
+
+# Same wording as the real drivers, the dashboard shows it.
+_STUCK_TEXT = {
+    Component.PUMPS: "a pump output could not be switched off, the hardware cut-off must be used",
+    Component.STIRRER: "the stirrer could not be switched off, the hardware cut-off must be used",
+}
 
 
 class SimPumpBank(_SimDevice):
@@ -91,7 +104,12 @@ class SimPumpBank(_SimDevice):
             if self._cancel is not None:
                 self._cancel.set()
             if not self.world.set_pump_signal(None):
-                raise HardwareFault(_stuck(self.component, "initialise"))
+                # STUCK only if a pump may be on: a run in progress or an
+                # earlier failed switch-off. As in the real pump bank.
+                if self._off_failed or self._running is not None:
+                    self._off_failed = True
+                    raise HardwareFault(_stuck(self.component, "initialise"))
+                raise HardwareFault(_no_response(self.component, "initialise"))
             super().initialise()
             self._off_failed = False
             self._armed = True
@@ -103,15 +121,10 @@ class SimPumpBank(_SimDevice):
         return self._running
 
     def check(self) -> Fault | None:
-        # Same wording as the real pump bank, the dashboard shows it.
         if self._off_failed:
-            return Fault(
-                self.component,
-                FaultKind.IO,
-                "a pump output could not be switched off, the hardware cut-off must be used",
-            )
+            return Fault(self.component, FaultKind.STUCK, _STUCK_TEXT[self.component])
         if self.world.output_jammed(self.component):
-            return _stuck(self.component, "check")
+            return _no_response(self.component, "check")
         return super().check()
 
     def run(self, channel: int, seconds: float) -> PumpRun:
@@ -129,6 +142,9 @@ class SimPumpBank(_SimDevice):
         with self.world.lock:
             self._refuse_if_unsafe()
             if not self.world.set_pump_signal(channel, seconds):
+                # The real pump bank tries to switch off after a failed start,
+                # which fails as well on a jammed output.
+                self._off_failed = True
                 raise HardwareFault(_stuck(self.component, "start pump"))
             cancel = threading.Event()
             self._cancel = cancel
@@ -184,7 +200,11 @@ class SimStirrer(_SimDevice):
         with self.world.lock:
             self._armed = False
             if not self.world.set_stirrer_signal(False):
-                raise HardwareFault(_stuck(self.component, "initialise"))
+                # STUCK only if the stirrer may be on. As in the real driver.
+                if self._off_failed or self._on:
+                    self._off_failed = True
+                    raise HardwareFault(_stuck(self.component, "initialise"))
+                raise HardwareFault(_no_response(self.component, "initialise"))
             self._on = False
             super().initialise()
             self._off_failed = False
@@ -197,15 +217,10 @@ class SimStirrer(_SimDevice):
         return self._on
 
     def check(self) -> Fault | None:
-        # Same wording as the real stirrer, the dashboard shows it.
         if self._off_failed:
-            return Fault(
-                self.component,
-                FaultKind.IO,
-                "the stirrer could not be switched off, the hardware cut-off must be used",
-            )
+            return Fault(self.component, FaultKind.STUCK, _STUCK_TEXT[self.component])
         if self.world.output_jammed(self.component):
-            return _stuck(self.component, "check")
+            return _no_response(self.component, "check")
         return super().check()
 
     def on(self) -> None:

@@ -57,7 +57,8 @@ class SensorBody(_Body):
 
 class FaultBody(_Body):
     component: Component
-    kind: FaultKind | None = None
+    # STUCK cannot be injected, it follows from a jammed output (/sim/jam).
+    kind: Literal["missing", "timeout", "io"] | None = None
 
 
 class JamBody(_Body):
@@ -252,7 +253,7 @@ def create_sim_router(desk: SimDesk, changed) -> APIRouter:
         if body.kind is None:
             desk.world.clear_fault(body.component)
         else:
-            desk.world.inject_fault(body.component, body.kind)
+            desk.world.inject_fault(body.component, FaultKind(body.kind))
         return done()
 
     @router.post("/jam")

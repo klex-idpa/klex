@@ -244,8 +244,9 @@ def test_bus_failure_while_stopping_is_reported(armed):
     with pytest.raises(HardwareFault) as caught:
         armed.pumps.run(0, 1.0)
     assert "stop pump" in caught.value.fault.message
+    assert caught.value.fault.kind is FaultKind.STUCK
     assert armed.pumps.running() is None
-    assert armed.pumps.check().kind is FaultKind.IO
+    assert armed.pumps.check().kind is FaultKind.STUCK
 
 
 def test_controller_reset_is_noticed(armed):
