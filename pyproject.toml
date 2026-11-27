@@ -14,6 +14,9 @@ dependencies = [
     "colour-science>=0.4.6",
     "opencv-python-headless>=4.10",
     "fastapi>=0.115",
+    # ASGI server and WebSocket implementation for FastAPI (F02, Q06).
+    "uvicorn>=0.30",
+    "websockets>=13",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +35,8 @@ hw = [
 dev = [
     "pytest>=8.3",
     "ruff>=0.8",
+    # Needed by the FastAPI test client.
+    "httpx>=0.27",
 ]
 
 [build-system]

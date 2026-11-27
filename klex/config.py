@@ -246,6 +246,28 @@ class ControlSettings:
 
 
 @dataclass(frozen=True)
+class ApiSettings:
+    """Values of the web server and dashboard (session S5). None is from the Pflichtenheft."""
+
+    # F02: the Pi serves the dashboard on its own access point, so the server
+    # listens on every interface.
+    host: str = "0.0.0.0"
+    port: int = 8000
+    # Seconds between two signs of life the open dashboard sends (F63). Must
+    # stay well below ``control.heartbeat_timeout_s``.
+    heartbeat_interval_s: float = 1.0
+    # Simulator only: factor on real time when ``KLEX_SIM_SPEED`` is not set.
+    # A first mix of about a minute then takes about eight seconds, which a
+    # person can still follow in the browser.
+    sim_default_speed: float = 8.0
+    # F45: field separator of the CSV exports. A semicolon opens correctly in
+    # a spreadsheet with Swiss regional settings.
+    csv_delimiter: str = ";"
+    # Longest lists the reading endpoints hand out in one answer.
+    max_page_size: int = 500
+
+
+@dataclass(frozen=True)
 class WiringSettings:
     """Bus addresses and pins of the real device (chapter 4.3). Owned by S6."""
 
@@ -300,6 +322,7 @@ class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
     selftest: SelftestSettings = field(default_factory=SelftestSettings)
     control: ControlSettings = field(default_factory=ControlSettings)
+    api: ApiSettings = field(default_factory=ApiSettings)
     wiring: WiringSettings = field(default_factory=WiringSettings)
     paths: PathSettings = field(default_factory=PathSettings)
 
