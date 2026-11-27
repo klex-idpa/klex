@@ -52,11 +52,12 @@ class Controller(CalibrationMixin):
                 allowed |= {
                     _C.SET_TARGET,
                     _C.START_PUMP_CALIBRATION,
-                    _C.START_CAMERA_CALIBRATION,
                     _C.START_PATCH_CALIBRATION,
                     _C.START_SENSOR_CALIBRATION,
                     _C.RETRAIN_MODEL,
                 }
+                if not self.card.is_list:
+                    allowed.add(_C.START_CAMERA_CALIBRATION)
                 if has_camera:
                     allowed.add(_C.CAPTURE)
                 if has_sensor:
