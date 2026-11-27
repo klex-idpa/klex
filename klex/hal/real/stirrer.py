@@ -5,9 +5,10 @@ therefore only knows "a line that is on or off", for a MOSFET or a relay, and
 the line is either a GPIO pin or a PCA9685 output at full duty
 (``Settings.wiring.stirrer_output``).
 
-With the GPIO variant the pin is not claimed before ``initialise()``. Until
-then it is a plain input, and it is the pull-down on the gate of the MOSFET
-that keeps the stirrer off.
+With the GPIO variant the pin is not claimed before ``initialise()``. It is
+claimed as an output that is at the "off" level from the first moment. Until
+then, during boot, it is a plain input, and it is the pull-down of the relay
+module (or on the gate of the MOSFET) that keeps the stirrer off.
 """
 
 from __future__ import annotations
