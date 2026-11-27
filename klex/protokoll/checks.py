@@ -8,6 +8,9 @@ what the modules already offer (repeatability, training).
 
 from __future__ import annotations
 
+import csv
+import io
+import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -15,6 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from klex.api.db import EventKind, RunMode
+from klex.api.export import data_points_csv, runs_csv
 from klex.color.lab import Lab, delta_e_2000_many
 from klex.color.mix import total_ml
 from klex.color.training import refit_model
@@ -26,6 +30,7 @@ from klex.hal import Component, FaultKind
 from klex.hal.sim import CardScene, ObjectScene
 from klex.protokoll.bench import Bench, NotRunnable
 from klex.protokoll.entry import Entry
+from klex.protokoll.web import Browser, Dashboard
 from klex.vision.repeatability import measure_repeatability
 
 LIMIT_REASONS = (
@@ -34,6 +39,12 @@ LIMIT_REASONS = (
     EndReason.MAX_TIME,
     EndReason.NO_IMPROVEMENT,
 )
+
+# Factor on real time for a simulated device in the tests with a dashboard.
+# Slow enough that a first mix outlasts the heartbeat window of F63.
+_SIM_SPEED_DASHBOARD = 5.0
+# Address of the device in its own WLAN (deploy/wlan-ap.sh).
+_DEVICE_ADDRESS = "10.42.0.1"
 
 # Simulated seconds into a step at which the simulated person acts.
 _SIM_DELAY_S = {State.DOSE: 2.0, State.STIR: 4.0}
@@ -728,7 +739,7 @@ def t11(bench: Bench, e: Entry) -> None:
 # T12 -----------------------------------------------------------------------------
 
 
-def _fault_checks(bench: Bench, e: Entry, where: str, status: Status, component: Component) -> None:
+def _fault_checks(bench: Bench, e: Entry, where: str, status: Status, source: str) -> None:
     """What F63 asks for after a fault: stopped, shown, logged."""
     fault = status.fault
     stands = bench.person.see("Stehen alle Pumpen und der Rührer?", truth=_stands)
@@ -745,7 +756,7 @@ def _fault_checks(bench: Bench, e: Entry, where: str, status: Status, component:
         and status.state is State.ABORT
         and status.end_reason is EndReason.FAULT
         and fault is not None
-        and fault.source == component.value,
+        and fault.source == source,
     )
     e.check(
         f"{where}: die Störung ist protokolliert",
@@ -774,7 +785,7 @@ def _t12_sensor(bench: Bench, e: Entry) -> None:
     )
     c.start_mix()
     status = bench.wait()
-    _fault_checks(bench, e, where, status, Component.SENSOR)
+    _fault_checks(bench, e, where, status, Component.SENSOR.value)
     bench.person.do(
         "Farbsensor wieder anstecken.", act=lambda hw: hw.world.clear_fault(Component.SENSOR)
     )
@@ -802,7 +813,7 @@ def _t12_camera(bench: Bench, e: Entry) -> None:
         )
         c.capture()
         status = bench.wait()
-        _fault_checks(bench, e, where, status, camera)
+        _fault_checks(bench, e, where, status, camera.value)
         bench.person.do("Kamera wieder anstecken.", act=lambda hw: hw.world.clear_fault(camera))
         bench.recover()
         status = c.status()
@@ -830,7 +841,7 @@ def _t12_camera(bench: Bench, e: Entry) -> None:
     try:
         c.capture()
         status = bench.wait()
-        _fault_checks(bench, e, where, status, camera)
+        _fault_checks(bench, e, where, status, camera.value)
         bench.recover()
         status = c.status()
         e.check(
@@ -848,11 +859,177 @@ def _t12_camera(bench: Bench, e: Entry) -> None:
     )
 
 
+def _serve(bench: Bench) -> tuple[Dashboard, str]:
+    """Start the web server of the product on the bench. Returns it and its address."""
+    if bench.simulated:
+        dashboard = Dashboard(bench.controller, "127.0.0.1", 0).start()
+        return dashboard, dashboard.local_url
+    api = bench.settings.api
+    dashboard = Dashboard(bench.controller, api.host, api.port).start()
+    return dashboard, f"http://{_DEVICE_ADDRESS}:{dashboard.port}"
+
+
+def _t12_dashboard(bench: Bench, e: Entry) -> None:
+    where = "Dashboard getrennt"
+    bench.require("pump", "sensor", "model")
+    patch, _ = bench.reachable_patch()
+    bench.restart(watched=True, sim_speed=_SIM_SPEED_DASHBOARD)
+    dashboard, url = _serve(bench)
+    laptop = Browser(dashboard, bench.settings.api.heartbeat_interval_s)
+    try:
+        c = bench.controller
+        bench.person.do(
+            f"Laptop mit dem WLAN «kleX» verbinden, im Browser {url} öffnen und offen lassen. "
+            "Leeren Becher einsetzen. Sobald «JETZT» erscheint (Zustand Dosieren), das WLAN "
+            "am Laptop ausschalten.",
+            act=lambda hw: (hw.world.empty_cup(), laptop.open()),
+        )
+        _prepare_mix(bench, patch.lab, f"card:{patch.name}")
+        bench.on_state(
+            State.DOSE,
+            lambda: bench.person.now(
+                "WLAN am Laptop ausschalten!", act=lambda hw: laptop.close(), delay_s=2.0
+            ),
+        )
+        c.start_mix()
+        status = bench.wait()
+        _fault_checks(bench, e, where, status, "dashboard")
+        e.fact(f"{where}: längste Pause ohne Lebenszeichen", f"{bench.heartbeat_timeout_s:g} s")
+        bench.person.do(
+            "WLAN am Laptop wieder einschalten und das Dashboard neu laden.",
+            act=lambda hw: laptop.open(),
+        )
+        bench.recover()
+        status = c.status()
+        e.check(
+            f"{where}: nach dem Verbinden und dem Quittieren wieder bedienbar",
+            status.state is State.IDLE and status.allows("set_target"),
+        )
+    finally:
+        laptop.close()
+        dashboard.stop()
+        bench.restart()
+
+
 def t12(bench: Bench, e: Entry) -> None:
     if _wanted(bench, "sensor"):
         _t12_sensor(bench, e)
     if _wanted(bench, "kamera"):
         _t12_camera(bench, e)
+    if _wanted(bench, "dashboard"):
+        _t12_dashboard(bench, e)
+
+
+# T13 -----------------------------------------------------------------------------
+
+
+def t13(bench: Bench, e: Entry) -> None:
+    limit = bench.settings.protokoll.status_delay_s
+    bench.require("pump", "sensor", "model")
+    patch, _ = bench.reachable_patch()
+    target = patch.lab.to_hex()
+    bench.restart(watched=True, sim_speed=_SIM_SPEED_DASHBOARD)
+    dashboard, url = _serve(bench)
+    # Two browsers: the laptop of the person (in simulation a stand-in), and
+    # one on the device itself that only measures when each status arrives.
+    laptop = Browser(dashboard, bench.settings.api.heartbeat_interval_s)
+    probe = Browser(dashboard, None)
+    try:
+        c = bench.controller
+        published: dict[int, float] = {}
+        c.subscribe(lambda status: published.setdefault(status.revision, time.monotonic()))
+        probe.open()
+
+        bench.person.do(
+            f"Laptop mit dem WLAN «kleX» verbinden (kein Internet, kein Netzwerkkabel) und im "
+            f"Browser {url} öffnen. Leeren Becher einsetzen.",
+            act=lambda hw: (hw.world.empty_cup(), laptop.open()),
+        )
+        reachable = bench.person.see(
+            "Zeigt der Browser das Dashboard mit dem Zustand «Leerlauf»?",
+            truth=lambda hw: (
+                dashboard.get("/")[0] == 200 and dashboard.get("/api/status")[0] == 200
+            ),
+        )
+        e.check("Dashboard im WLAN des Geräts erreichbar, ohne Internet", reachable)
+
+        def start(hw) -> None:
+            dashboard.post("set_target", {"hex": target})
+            c.wait_idle(bench.patience_s)
+            dashboard.post("start_mix")
+
+        bench.person.do(
+            f"Im Dashboard, Ansicht «Mischen»: Hex {target} eingeben, «Rezept berechnen», dann "
+            "«Mischen starten». Danach Dashboard und Statusdisplay beobachten.",
+            act=start,
+        )
+        c.wait_until(lambda s: s.state is State.DOSE, 120.0)
+        same_running = bench.person.see(
+            "Zeigen Dashboard und Statusdisplay denselben Zustand («Dosieren»)?",
+            truth=lambda hw: hw.display.current.state == c.status().state.value,
+        )
+        bench.person.now(
+            "Im Dashboard «Vorgang abbrechen» klicken!", act=lambda hw: dashboard.post("abort")
+        )
+        status = c.wait_until(
+            lambda s: s.state is State.ABORT and not s.busy and not s.stopping, bench.patience_s
+        )
+        same_stopped = bench.person.see(
+            f"Zeigen Dashboard und Statusdisplay beide «Abbruch» und «{status.reason_text}»?",
+            truth=_display_shows(State.ABORT, status.reason_text),
+        )
+        events = bench.db.list_events(limit=5, kind=EventKind.ABORT)
+        e.check(
+            "Der Vorgang lässt sich über das Dashboard abbrechen, der Abbruch ist protokolliert",
+            status.end_reason is EndReason.USER_ABORT
+            and bool(events)
+            and events[0].run_id == status.run_id
+            and bench.nothing_runs(),
+        )
+        e.check(
+            "Das Statusdisplay zeigt denselben Zustand wie das Dashboard",
+            same_running and same_stopped,
+        )
+        bench.person.do(
+            "Im Dashboard «Quittieren» klicken.", act=lambda hw: dashboard.post("acknowledge")
+        )
+        final = c.wait_until(lambda s: s.state is State.IDLE and not s.busy, bench.patience_s)
+
+        # Give the last status the time it is allowed before judging it.
+        time.sleep(limit)
+        delays = [at - published[rev] for at, rev in probe.arrivals if rev in published]
+        worst = max(delays, default=float("inf"))
+        arrived = bool(probe.arrivals) and probe.arrivals[-1][1] >= final.revision
+        seen = bench.person.see(
+            "Erschien jeder Zustandswechsel im Dashboard ohne merkliche Verzögerung "
+            "(unter einer Sekunde)?",
+            truth=lambda hw: arrived and worst <= limit,
+        )
+        e.fact("Adresse des Dashboards", url)
+        e.fact("Statusmeldungen am Messanschluss", len(delays))
+        e.fact("Grösste Verzögerung einer Statusmeldung", f"{1000 * worst:.0f} ms")
+        e.check(
+            "Zustandsänderungen sind innerhalb der Frist im Dashboard sichtbar",
+            seen and arrived and worst <= limit,
+            limit=f"{limit:g} s",
+            setting="protokoll.status_delay_s",
+        )
+        e.note(
+            "Die Verzögerung ist auf dem Gerät selbst gemessen, vom Melden der Steuerung bis "
+            "zum Eintreffen an einem zweiten, lokalen Anschluss des Dashboards. Den Weg über "
+            "das WLAN bis zum Laptop beurteilt die Person am Gerät."
+        )
+        if not bench.simulated:
+            e.note(
+                "Im Betrieb liefert der Dienst das Dashboard unter http://10.42.0.1 (Port 80). "
+                "Für diesen Test ist der Dienst angehalten, und das Protokollprogramm liefert "
+                "dasselbe Dashboard unter der oben genannten Adresse."
+            )
+    finally:
+        laptop.close()
+        probe.close()
+        dashboard.stop()
+        bench.restart()
 
 
 # T14 -----------------------------------------------------------------------------
@@ -993,6 +1170,30 @@ def t15(bench: Bench, e: Entry) -> None:
         len(runs) == count and complete,
     )
 
+    # Exportable: the same CSV files the view «Protokoll» of the dashboard offers.
+    delimiter = bench.settings.api.csv_delimiter
+
+    def rows(text: str) -> list[dict[str, str]]:
+        return list(csv.DictReader(io.StringIO(text.lstrip("\ufeff")), delimiter=delimiter))
+
+    points = [
+        row
+        for row in rows(data_points_csv(bench.db, bench.settings))
+        if row["Serie (Becher)"] == series
+    ]
+    exported = [
+        row for row in rows(runs_csv(bench.db, bench.settings)) if row["Serie"] == info.series
+    ]
+    rounds = sum(result.rounds for result in info.results)
+    e.fact("Export Datenpunkte", f"{len(points)} Zeilen der Serie {series}")
+    e.fact("Export Vorgänge", f"{len(exported)} Zeilen der Serie {info.series}")
+    e.check(
+        "Datenpunkte und Selbsttest stehen vollständig im CSV-Export",
+        len(points) == wanted
+        and len(exported) == rounds
+        and all(row["Delta E"] and row["Gemessen L"] for row in exported),
+    )
+
 
 # T17 -----------------------------------------------------------------------------
 
@@ -1066,7 +1267,8 @@ CHECKS: dict[str, Check] = {
         Check("T08", "Nicht erreichbare Farbe und Abbruchgrenzen", "F22, F44", t08),
         Check("T09", "Vermischung", "F33", t09),
         Check("T11", "Not-Aus", "F60 bis F62", t11),
-        Check("T12", "Störungen", "F63", t12, steps=("sensor", "kamera")),
+        Check("T12", "Störungen", "F63", t12, steps=("sensor", "kamera", "dashboard")),
+        Check("T13", "Dashboard und Statusdisplay", "F02, F04, F05, Q06", t13),
         Check("T14", "Gesamtablauf und Zeit", "Q01, Gesamtablauf", t14),
         Check("T15", "Datenerfassung und Selbsttest", "F51, F52", t15),
         Check("T17", "Wiederholbarkeit von Rezepten", "F31, F46", t17),

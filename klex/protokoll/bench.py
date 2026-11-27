@@ -8,6 +8,7 @@ things up in the database.
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -19,7 +20,7 @@ from klex.color.optimizer import Recipe
 from klex.color.reference import Patch
 from klex.config import Settings
 from klex.control import Command, CommandError, Controller, Mode, State, Status
-from klex.hal import PumpCalibration, create_hardware
+from klex.hal import PumpCalibration, create_hardware, hardware_mode
 from klex.protokoll.person import Person
 from klex.vision.api import CameraCalibration
 
@@ -36,6 +37,8 @@ class Bench:
     def __init__(self, settings: Settings, db: Database, person: Person) -> None:
         # The runner is no dashboard and sends no sign of life.
         self._base = settings.with_overrides({"control": {"heartbeat_timeout_s": 0.0}})
+        # What the device itself would use (F63), for the tests about the dashboard.
+        self.heartbeat_timeout_s = settings.control.heartbeat_timeout_s
         # The settings the device runs with right now; a test may restart it
         # with other values.
         self.settings = self._base
@@ -55,11 +58,33 @@ class Bench:
         self,
         overrides: dict[str, dict[str, Any]] | None = None,
         before_start: Callable[[Any], None] | None = None,
+        watched: bool = False,
+        sim_speed: float = 0.0,
     ) -> Status:
-        """Build the device and start the Controller, as after power-on."""
+        """Build the device and start the Controller, as after power-on.
+
+        ``watched`` switches the heartbeat monitoring on, for the tests with a
+        dashboard. ``sim_speed`` lets a simulated device run at that factor
+        on real time instead of instantly: a browser, and a connection that
+        is lost for some seconds, only exist in real time.
+        """
         settings = self._base.with_overrides(overrides) if overrides else self._base
+        simulated = hardware_mode() == "sim"
+        if watched:
+            # Measured on the device clock, so the window is stretched with
+            # the speed of the simulator to stay the same in real seconds.
+            factor = sim_speed if simulated and sim_speed > 0 else 1.0
+            settings = settings.with_overrides(
+                {"control": {"heartbeat_timeout_s": self.heartbeat_timeout_s * factor}}
+            )
         self.settings = settings
-        self.hw = create_hardware(settings)
+        if simulated and sim_speed > 0:
+            from klex.hal.sim import ENV_SIM_OPTICS, SimConfig, create_sim_hardware
+
+            optics = os.environ.get(ENV_SIM_OPTICS, "").strip().lower() or SimConfig().optics
+            self.hw = create_sim_hardware(settings, SimConfig(speed=sim_speed, optics=optics))
+        else:
+            self.hw = create_hardware(settings)
         if before_start is not None:
             before_start(self.hw)
         self.person.attach(self.hw)
@@ -75,9 +100,11 @@ class Bench:
         self,
         overrides: dict[str, dict[str, Any]] | None = None,
         before_start: Callable[[Any], None] | None = None,
+        watched: bool = False,
+        sim_speed: float = 0.0,
     ) -> Status:
         self.stop()
-        return self.start(overrides, before_start)
+        return self.start(overrides, before_start, watched, sim_speed)
 
     # About the device -------------------------------------------------------
 

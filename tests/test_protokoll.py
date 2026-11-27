@@ -171,6 +171,33 @@ def test_t12_fails_when_a_fault_is_not_noticed(device):
     assert bench.controller.status().state is State.IDLE
 
 
+def test_t12_fails_when_the_dashboard_stays_connected(device):
+    class Stays(SimPerson):
+        def now(self, text, act=None, delay_s=0.0):
+            pass  # the WLAN is never switched off
+
+    bench = device(person=Stays())
+    bench.steps = frozenset({"dashboard"})
+    entry = run_check(bench, CHECKS["T12"])
+    assert entry.result is Result.FAILED
+    assert bench.controller.status().state is State.IDLE
+    # Back on instant time and without heartbeat monitoring, as the other tests expect.
+    assert bench.settings.control.heartbeat_timeout_s == 0.0
+    assert bench.hw.clock.speed == 0
+
+
+def test_t13_measures_the_delay_of_the_live_status(device):
+    bench = device()
+    entry = run_check(bench, CHECKS["T13"])
+    assert entry.result is Result.PASSED, (failed(entry), entry.notes)
+    facts = dict(entry.facts)
+    assert facts["Adresse des Dashboards"].startswith("http://127.0.0.1:")
+    assert int(facts["Statusmeldungen am Messanschluss"]) >= 3
+    assert float(facts["Grösste Verzögerung einer Statusmeldung"].split()[0]) < 1000
+    (criterion,) = [c for c in entry.criteria if c.setting]
+    assert criterion.setting == "protokoll.status_delay_s" and criterion.limit == "1 s"
+
+
 def test_t12_steps_can_be_run_alone(device):
     bench = device()
     bench.steps = frozenset({"kamera"})

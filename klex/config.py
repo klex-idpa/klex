@@ -265,6 +265,7 @@ class ProtocolSettings:
     # T08: a Delta E limit no mix meets, so that the loop has to end at one
     # of the limits of F44.
     limit_test_delta_e: float = 0.02
+    status_delay_s: float = 1.0  # T13, Q06: a change of state shows within this time
     full_runs: int = 3  # T14: complete runs
     capture_additions: int = 5  # T15: cumulative additions in one cup
     repeat_count: int = 3  # T17: repeats per recipe
