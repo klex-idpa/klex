@@ -35,3 +35,13 @@ The software is built in sessions S0 to S7. A conductor session named `klex-0-le
 ## Commits
 
 - Small commits. The subject names the requirement IDs it covers, for example `F30 F31: timed dosing with calibrated flow rate`. The commit history is the project's proof of work (Pflichtenheft chapter 4.2).
+
+## The real device
+
+The team's Raspberry Pi 5 is reachable from this machine as `ssh klex-pi '<command>'` (a shared, persistent connection, so calls return at once). The repository lives there in `~/klex`, installed with `deploy/install.sh`.
+
+- Looking is free for every session: reading logs, versions, I2C scans, files, `systemctl status`, running the test suite or a smoke test that moves nothing.
+- Nothing that moves or powers anything (pumps, stirrer, relay, any `tools/*test.py` that switches an output, the `klex` service with `KLEX_HW=real`) unless the conductor has told you that the owner is at the device right now. A pump may be wired with liquid in the tubes.
+- No reboot, no shutdown, no system configuration by hand, no WLAN access point setup (`deploy/wlan-ap.sh` cuts the home network): ask the conductor.
+- Code reaches the device through git or the conductor, not by editing files on the Pi. If you test a branch there, use a separate checkout under `~/klex-wt/<branch>` and remove it afterwards; `~/klex` stays on `main`.
+- Write down what the real device showed (versions, timings, anything the documents mark "noch zu bestätigen") in your report, with the command that showed it.
