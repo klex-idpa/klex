@@ -1,0 +1,475 @@
+# Schnittstellen kleX
+
+Stand: Session S1. Diese Schnittstellen sind mit dem Merge von `s1-fundament` eingefroren. Wer eine Änderung braucht, meldet sie dem Dirigenten (Session `klex`) und ändert nichts selbst.
+
+Massgebend ist der Code. Dieses Dokument reicht aus, um mit S2, S3, S4, S5 und S6 zu beginnen, ohne den Code von S1 zu lesen.
+
+## 1. Überblick
+
+### Module und Besitz
+
+| Paket | Inhalt | Besitzer |
+|---|---|---|
+| `klex/config.py` | alle Einstellungen | S1 (jede Session ergänzt nur ihre eigene Gruppe) |
+| `klex/hal/interfaces.py`, `factory.py`, `clock.py`, `pump_calibration.py` | Hardware-Schnittstellen | S1, eingefroren |
+| `klex/hal/sim/` | simuliertes Gerät | S1 |
+| `klex/hal/real/` | echte Treiber | S6 |
+| `klex/color/lab.py`, `mix.py`, `reference.py` | Farbmathematik, Volumen, Referenzkarte | S1, eingefroren |
+| `klex/color/model.py`, `optimizer.py`, `sensor_calibration.py` | Schnittstellen und Fabrikfunktionen | S1 (Typen eingefroren), S3 ersetzt den Rumpf der Fabrikfunktionen |
+| `klex/color/placeholder.py` | Platzhalter für Modell, Optimierer, Sensorkalibrierung | S1, wird von S3 abgelöst |
+| `klex/vision/api.py` | Schnittstelle Bildverarbeitung | S1 (Typen eingefroren), S2 ersetzt den Rumpf von `create_vision` |
+| `klex/vision/placeholder.py` | Platzhalter Bildverarbeitung | S1, wird von S2 abgelöst |
+| `klex/control/state.py` | Zustandsnamen, Endgründe | S1, eingefroren |
+| `klex/control/` (Rest) | Zustandsautomat, Abläufe | S4 |
+| `klex/api/db.py` | Datenbank | S1, eingefroren |
+| `klex/api/` (Rest) | Webserver, Dashboard, CSV-Export | S5 |
+
+Abhängigkeiten laufen nur in eine Richtung: `api` nutzt `control`, `control` nutzt `color`, `vision` und `hal`. `klex/hal/interfaces.py` importiert nichts aus den anderen Modulen. Nur `klex/hal/real/` darf Hardware-Bibliotheken importieren.
+
+### Einheiten und Konventionen
+
+| Grösse | Einheit und Form |
+|---|---|
+| Volumen | Milliliter (ml), `float` |
+| Zeit, Dauer | Sekunden, `float` |
+| Zeitpunkt | `datetime` mit Zeitzone (UTC) |
+| Farbe | CIELAB als `Lab(L, a, b)`, Weisspunkt D65, 2-Grad-Normalbeobachter |
+| Farbabstand | Delta E 2000 (CIEDE2000) |
+| Sensorwerte | Rohzählwerte des AS7341, `float` |
+| Kamerabild | `numpy.ndarray`, `uint8`, Form (Höhe, Breite, 3), Reihenfolge RGB |
+| sRGB | `float` 0 bis 1, mit dem Namensteil `srgb8` ganzzahlig 0 bis 255 |
+
+**Kanäle.** Die fünf Flüssigkeiten haben die festen Nummern 0 bis 4 in der Reihenfolge von `Settings.channels.names`: 0 Cyan, 1 Magenta, 2 Gelb, 3 Schwarz, 4 Wasser (oder Weiss, Entscheid bei M3). Überall, wo fünf Werte stehen, gilt diese Reihenfolge.
+
+**Volumen im Becher und Rezepte** sind ein Tupel aus fünf `float` in ml (`klex.color.Volumes`). Hilfsfunktionen in `klex.color`: `as_volumes(werte)` prüft und wandelt um, `fractions_of(volumen)` ergibt die Anteile mit Summe 1, `add_volumes(a, b)`, `total_ml(volumen)`.
+
+**Einstellungen.** `klex.config.load_settings()` liefert ein unveränderliches `Settings`-Objekt mit den Gruppen `channels`, `mixing`, `dosing`, `stirring`, `sensor`, `camera`, `vision`, `model`, `selftest`, `wiring`, `paths`. Jeder als «vorläufig» markierte Wert des Pflichtenhefts steht dort und nirgends sonst. Für Tests: `Settings()` (Standardwerte) und `settings.with_overrides({"mixing": {"max_rounds": 3}})`.
+
+| Wichtige Werte | Standard | Anforderung |
+|---|---|---|
+| `mixing.delta_e_limit` | 5.0 | F42, F46 |
+| `mixing.unreachable_delta_e` | 10.0 | F22 |
+| `mixing.lightness_offset` | 5.0 | F23 |
+| `mixing.first_mix_ml` / `max_volume_ml` | 50.0 / 100.0 ml | F32 |
+| `mixing.max_rounds` | 6 | F44 |
+| `mixing.max_total_time_s` | 600 s | F44 |
+| `mixing.first_mix_max_time_s` | 180 s | Q01 |
+| `mixing.min_dose_ml` | 0.2 ml | eigene Annahme: kleinere Mengen werden nicht dosiert |
+| `mixing.min_improvement_delta_e` | 0.2 | eigene Annahme: Mindestgewinn einer Korrektur |
+| `dosing.nominal_flow_ml_per_s` | 1.0 ml/s | F31, bis eine Kalibrierung vorliegt |
+| `dosing.tolerance` | 0.05 | F34 |
+| `dosing.calibration_run_s` | 20 s | F53 |
+| `dosing.max_run_s` | 150 s | längster erlaubter Pumpenlauf |
+| `stirring.stir_time_s` / `settle_time_s` | 10 s / 3 s | F33 |
+| `sensor.readings_per_measurement` | 10 | F40 |
+| `sensor.timeout_s` / `camera.timeout_s` | 2 s / 3 s | F63 |
+| `vision.min_colours` / `max_colours` | 3 / 5 | F12 |
+| `model.train_fraction` | 0.8 | F20 |
+| `selftest.targets_per_run` | 3 | F52 |
+
+Pfade (`settings.paths`): `data_dir` (Standard `data/`, über `KLEX_DATA_DIR` änderbar), daraus `database`, `models_dir`, `exports_dir`, `reference_card`, `config_file`.
+
+## 2. Hardware-Abstraktion (`klex.hal`)
+
+Besitzer der Schnittstellen: S1. Simulation: S1. Echte Treiber: S6.
+
+### Gerät erzeugen
+
+```python
+from klex.hal import create_hardware
+
+hw = create_hardware(settings)  # wählt nach KLEX_HW: "sim" oder "real"
+faults = hw.initialise()  # Liste von Fault, leer wenn alles da ist
+```
+
+`KLEX_HW=sim` ist Standard auf jedem Rechner ausser dem Pi, `KLEX_HW=real` auf dem Pi. `create_hardware` schaltet nichts ein (F06).
+
+`Hardware` ist ein Bündel mit den Feldern `clock`, `pumps`, `stirrer`, `sensor`, `camera`, `display`, `estop`, `simulated`.
+
+| Methode | Bedeutung |
+|---|---|
+| `hw.initialise() -> list[Fault]` | Nimmt alle Komponenten in Betrieb. Aktoren bleiben aus und sind danach **scharf** (dürfen Befehle annehmen), ausser der Not-Aus ist gedrückt oder nicht lesbar. Ist auch der Weg zurück nach einem sicheren Halt: nur auf Quittierung des Benutzers aufrufen (F62). |
+| `hw.safe_stop()` | Pumpen und Rührer aus und **entschärft**. Wirft nie, aus jedem Thread aufrufbar (F61, F63). |
+| `hw.check() -> list[Fault]` | Fragt jede Komponente ab, ohne etwas zu verändern. Für die Störungsüberwachung (F63). |
+| `hw.close()` | Alles aus, Komponenten freigeben. |
+
+Das Bündel verbindet den Not-Aus-Eingang selbst mit `safe_stop()`. Die Steuerung muss den Not-Aus zusätzlich abonnieren, um in den Zustand Abbruch zu wechseln.
+
+### Sicherheitsregeln, die die Schnittstelle selbst durchsetzt
+
+1. **Kein Signal vor der Initialisierung (F06).** Pumpen und Rührer verweigern jeden Einschaltbefehl mit `SafetyViolation`, solange sie nicht scharf sind.
+2. **Nur eine Pumpe (F30).** `pumps.run` wirft `SafetyViolation`, wenn bereits eine Pumpe läuft. Es gibt keinen Befehl, der zwei Pumpen startet.
+3. **Kein Wiederanlauf (F62).** Nach `safe_stop()` bleiben die Aktoren entschärft, bis `initialise()` erneut aufgerufen wird. Ein Ablauf, der den Halt noch nicht bemerkt hat, kann nichts wieder einschalten.
+
+### Fehler
+
+| Typ | Bedeutung |
+|---|---|
+| `HardwareFault` | Eine Komponente ist ausgefallen. Trägt `.fault: Fault`. Die Steuerung geht in den sicheren Halt (F63). |
+| `SafetyViolation` | Der Aufrufer verlangt etwas Verbotenes (nicht scharf, zweite Pumpe, Sensor oder Kamera vor `initialise()`). Es wurde nichts eingeschaltet. |
+| `ValueError` | Ungültiges Argument (unbekannter Kanal, negative oder zu lange Laufzeit). |
+
+`Fault` hat die Felder `component` (`Component`: `pumps`, `stirrer`, `sensor`, `camera`, `display`, `estop`), `kind` (`FaultKind`: `missing` keine Antwort, `timeout` Zeitüberschreitung, `io` fehlerhafte Antwort) und `message` (englischer Text für das Protokoll). `str(fault)` ergibt eine Zeile für Log und Anzeige. Alle Komponenten melden Störungen in dieser einen Form.
+
+Jede Komponente hat ausserdem: `component`, `initialise()` (wirft `HardwareFault`, wenn sie fehlt), `check() -> Fault | None` (wirft nie), `close()`.
+
+### Uhr (`Clock`)
+
+Alles Warten oberhalb der HAL läuft über `hw.clock`, nie über `time.sleep`. Nur so laufen Tests eines Zehn-Minuten-Vorgangs in Millisekunden.
+
+| Methode | Bedeutung |
+|---|---|
+| `now() -> float` | Sekunden auf einer monotonen Skala. Nur Differenzen sind sinnvoll (Gesamtzeit F44, Q01). |
+| `wall() -> datetime` | Datum und Uhrzeit in UTC für Protokolleinträge. |
+| `sleep(seconds, cancel=None) -> bool` | Wartet. `cancel` ist ein `threading.Event`: Wird es gesetzt, endet das Warten sofort mit `False`. Sonst `True`. Für Rühr- und Beruhigungszeit, die ein Abbruch (F05) unterbrechen können muss. |
+
+### Pumpen (`PumpBank`)
+
+| Methode | Bedeutung |
+|---|---|
+| `run(channel: int, seconds: float) -> PumpRun` | Lässt eine Pumpe `seconds` lang laufen und kehrt erst zurück, wenn sie steht. |
+| `safe_stop()` | Alle Pumpen sofort aus, entschärft. Aus jedem Thread. Ein laufendes `run` kehrt zurück. |
+| `running() -> int \| None` | Kanal der laufenden Pumpe. |
+| `is_armed() -> bool` | Scharf, also zwischen `initialise()` und dem nächsten `safe_stop()`. |
+
+`PumpRun`: `channel`, `requested_s`, `actual_s` (tatsächliche Laufzeit, kürzer bei einem Halt), `completed` (`False`, wenn `safe_stop()` den Lauf beendet hat). Aus `actual_s` berechnet die Steuerung die tatsächlich dosierte Menge, auch nach einem Not-Aus (F61).
+
+Die Pumpe kennt nur Laufzeiten. Die Umrechnung zwischen ml und Sekunden macht `PumpCalibration` (F31):
+
+| Element | Bedeutung |
+|---|---|
+| `PumpCalibration(flow_ml_per_s, afterflow_ml)` | Je fünf Werte. Modell: Menge = Fördermenge × Zeit + Nachlauf. |
+| `PumpCalibration.nominal(settings)` | Ausgangswert ohne Kalibrierung. |
+| `seconds_for(channel, volume_ml) -> float` | Laufzeit für eine Menge. |
+| `volume_for(channel, seconds) -> float` | Menge eines Laufs inklusive Nachlauf. |
+| `with_channel(channel, flow, afterflow=0.0)` | Kopie mit einem neu kalibrierten Kanal (F53). |
+| `PumpCalibration.flow_from_run(seconds, measured_ml)` | Fördermenge aus einem Kalibrierlauf (Nachlauf dann 0, er steckt in der Fördermenge). |
+| `PumpCalibration.fit_runs([(seconds, ml), ...])` | Fördermenge und Nachlauf aus mehreren Läufen mit verschiedenen Laufzeiten. |
+| `to_dict()` / `from_dict()` | Für die Datenbank. |
+
+### Rührer (`Stirrer`)
+
+`on()` (wirft `SafetyViolation`, wenn nicht scharf), `off()` (normales Ausschalten, bleibt scharf), `is_on()`, `safe_stop()` (aus und entschärft), `is_armed()`.
+
+### Farbsensor (`ColourSensor`)
+
+| Methode | Bedeutung |
+|---|---|
+| `set_led(on: bool)` | Eigene Beleuchtung ein oder aus. Aus für den Dunkelwert (F41). |
+| `led_is_on() -> bool` | |
+| `read() -> SensorReading` | **Eine** Einzelmessung. |
+
+`SensorReading`: `spectral` (acht Werte, Kanäle F1 bis F8 bei 415, 445, 480, 515, 555, 590, 630, 680 nm, siehe `SPECTRAL_WAVELENGTHS_NM`), `clear`, `nir`, `led_on`. `as_array()` ergibt alle zehn Werte in dieser Reihenfolge, `SensorReading.from_array(werte)` die Umkehrung.
+
+Ein Messwert im Sinn von F40 ist der Mittelwert mehrerer Einzelmessungen: `klex.hal.average_readings([sensor.read() for _ in range(n)])` mit `n = settings.sensor.readings_per_measurement`.
+
+### Kamera (`Camera`)
+
+`capture() -> numpy.ndarray`: ein Bild, `uint8`, Form (Höhe, Breite, 3), RGB. Die festen Einstellungen (F10) stehen in `settings.camera` und werden vom Treiber bei `initialise()` gesetzt. Die Auflösung des simulierten Bildes ist kleiner als die echte; kein Code darf eine feste Bildgrösse annehmen.
+
+### Statusdisplay (`StatusDisplay`)
+
+`show(status: DisplayStatus)` ersetzt die Anzeige. `DisplayStatus`: `state` (deutscher Zustandsname, ein `State`-Wert), `round` und `max_rounds` (Durchgang als n/max), `delta_e` (letzte Abweichung), `reason` (Grund bei Abbruch oder Störung, deutsch). Alle ausser `state` dürfen `None` sein (F04).
+
+### Not-Aus (`EmergencyStop`)
+
+| Methode | Bedeutung |
+|---|---|
+| `is_pressed() -> bool` | Zustand des Meldekontakts. Wirft `HardwareFault`, wenn der Eingang nicht lesbar ist. |
+| `subscribe(listener) -> unsubscribe` | `listener(pressed: bool)` wird bei jedem Wechsel aufgerufen, beim Drücken und beim Entriegeln. Der Aufruf kann aus einem fremden Thread kommen und muss schnell zurückkehren. Der Rückgabewert meldet den Listener wieder ab. |
+
+Die Trennung der Versorgung erfolgt in der Hardware (F60). Die Software meldet, protokolliert und verhindert den Wiederanlauf.
+
+### Für S6: echte Treiber
+
+- Ort: `klex/hal/real/`, eine Klasse je Protokoll, Vorschlag `pumps.py`, `stirrer.py`, `sensor.py`, `camera.py`, `display.py`, `estop.py`.
+- `create_real_hardware(settings) -> Hardware` in `klex/hal/real/__init__.py` ausfüllen. Uhr: `klex.hal.SystemClock()`.
+- Hardware-Bibliotheken nur innerhalb von `klex/hal/real/` importieren. Der Test `test_no_hardware_library_is_loaded_in_simulation` prüft das.
+- Pins und Adressen stehen in `settings.wiring` (Platzhalterwerte, von S6 an den Anschlussplan anzupassen).
+- Die Regeln 1 bis 3 oben gelten für die echten Treiber genauso. Die Tests in `tests/test_hal_safety.py` zeigen das erwartete Verhalten.
+- Weitere Laufzeitbibliotheken kommen in das Extra `hw` in `pyproject.toml`, nach Rückfrage beim Dirigenten.
+
+## 3. Simuliertes Gerät (`klex.hal.sim`)
+
+Besitzer: S1. Für Tests und Entwicklung aller anderen Sessions.
+
+```python
+from klex.hal.sim import create_sim_hardware, SimConfig, ObjectScene, CardScene
+
+hw = create_sim_hardware(settings)  # SimHardware: wie Hardware, zusätzlich hw.world
+hw.initialise()
+```
+
+Alle simulierten Komponenten lesen und schreiben eine gemeinsame virtuelle Welt `hw.world`.
+
+**Was simuliert wird**
+
+- Becher mit dem Volumen jeder der fünf Flüssigkeiten.
+- Flüssigkeiten: Absorption je Sensorkanal, die sich mit den Anteilen addiert (Beer-Lambert). Cyan, Magenta, Gelb und Schwarz färben und dunkeln ab, Wasser verdünnt. Keine echten Ecoline-Daten.
+- Pumpen: wahre Fördermenge je Kanal einige Prozent neben dem Nennwert, Nachlauf bei jedem Stopp, Streuung von Lauf zu Lauf.
+- Rührer: Frisch dosierte Flüssigkeit ist nicht vermischt, und der Sensor sieht sie falsch. Erst Rühren vermischt. Während des Rührens und kurz danach rauscht die Messung stärker (Beruhigungszeit).
+- Sensor: Rauschen, Dunkelwert bei LED aus, Weisswert bei leerem Becher.
+- Kamera: Bild eines Gegenstands mit flächigen Farben oder der Referenzkarte, mit Farbfehler (Übersprechen, Weissabgleich, Kennlinie), Randabschattung und Rauschen.
+- Not-Aus: trennt die Versorgung von Pumpen und Rührer in der Welt selbst, unabhängig von der Software.
+
+**Zeit.** Standard ist virtuelle Zeit: Sie läuft nur, wenn jemand `hw.clock.sleep` aufruft, und dann sofort. `KLEX_SIM_SPEED=1` (oder `SimConfig(speed=1.0)`) koppelt sie an die Echtzeit, `10` läuft zehnmal schneller. Das ist für das Dashboard gegen den Simulator gedacht.
+
+**Steuerung der Welt in Tests**
+
+| Aufruf | Wirkung |
+|---|---|
+| `hw.world.press_estop()` / `release_estop()` | Not-Aus drücken und entriegeln |
+| `hw.world.inject_fault(Component.SENSOR, FaultKind.MISSING)` | Komponente fällt aus (`MISSING`, `TIMEOUT`, `IO`); `clear_fault(component)` hebt es auf |
+| `hw.clock.call_later(sekunden, funktion)` | Ereignis zu einem späteren virtuellen Zeitpunkt, zum Beispiel Not-Aus mitten in einer Dosierung |
+| `hw.clock.advance(sekunden)` | Zeit vergehen lassen |
+| `hw.world.empty_cup()` | neuer, leerer Becher (Becherwechsel, F52) |
+| `hw.world.fill_cup(volumen, stirred=True)` | von Hand einfüllen, ohne Pumpen |
+| `hw.world.place_under_sensor(lab)` | Farbfeld unter den Sensor legen (F41); `None` entfernt es. Leerer Becher ohne Farbfeld ist der weisse Untergrund. |
+| `hw.world.scene = ObjectScene(((lab, anteil), ...))` | Gegenstand in der Fotobox |
+| `hw.world.scene = CardScene(karte)` | Referenzkarte in der Fotobox, bildfüllend |
+| `hw.world.cup_volumes()`, `total_volume()`, `true_lab()`, `unmixed_share()` | Wahrheit zum Vergleich: wahre Volumen, wahre Farbe bei perfekter Vermischung, unvermischter Anteil |
+| `hw.world.pump_flowing()`, `stirrer_turning()` | was physisch gerade läuft |
+| `hw.display.current`, `hw.display.history` | was das Display zeigt und gezeigt hat |
+
+`klex.hal.sim.bench` enthält Abkürzungen für Tests: `calibrate_pumps(hw)`, `calibrate_sensor(hw, calibrator, card)`, `calibrate_camera(hw, vision, card)`, `dose(hw, calibration, volumes)`, `stir_and_settle(hw)`, `measure(hw)`, `measure_lab(hw, calibrator, calibration)`. Das sind keine Produktabläufe; die baut S4.
+
+Vorführung: `uv run python -m klex.hal.sim.demo`.
+
+## 4. Farbmathematik (`klex.color`)
+
+Besitzer: S1, eingefroren.
+
+**Weisspunkt und Beobachter: D65, CIE 1931 2 Grad, überall.** D65 ist der Weisspunkt von sRGB, deshalb braucht die Eingabe als Hex oder RGB (F13) keine Farbanpassung. Herstellerwerte der Referenzkarte, die für D50 angegeben sind, werden einmal mit `adapt_d50_to_d65` umgerechnet.
+
+| Element | Bedeutung |
+|---|---|
+| `Lab(L, a, b)` | unveränderlicher CIELAB-Wert |
+| `Lab.from_hex("#rrggbb")`, `from_srgb8((r, g, b))`, `from_srgb((r, g, b))`, `from_array(werte)` | Eingabe (F13); ungültige Eingabe wirft `ValueError` |
+| `lab.to_hex()`, `to_srgb8()`, `to_srgb()` | nächste darstellbare Farbe für das Dashboard |
+| `lab.as_tuple()`, `as_array()` | |
+| `lab.in_srgb_gamut()` | ob die Farbe am Bildschirm darstellbar ist |
+| `lab.lighter(offset)` | L erhöht, höchstens 100 (F23) |
+| `lab.delta_e(other)` / `delta_e_2000(a, b) -> float` | Delta E 2000 mit `colour-science` (F42) |
+| `delta_e_2000_many(a, b) -> ndarray` | dasselbe für Felder der Form (..., 3) |
+| `srgb_to_lab`, `lab_to_srgb`, `adapt_d50_to_d65` | Umrechnungen für Felder |
+
+**Referenzkarte** (`klex.color.reference`): `ReferenceCard(name, rows, columns, patches)` mit `Patch(name, lab)`, Felder zeilenweise von links oben. `load_reference_card(settings)` lädt `data/referenzkarte.json` (Format von `ReferenceCard.to_dict()`), sonst die Nennwerte des ColorChecker Classic (`default_card()`). `card.cell_box(index, breite, höhe)` gibt den Bildausschnitt eines Felds, wenn die Karte das Bild füllt. Kamera und Sensor werden gegen dieselbe Karte kalibriert (F11, F41).
+
+## 5. Mischmodell (`klex.color.model`)
+
+Schnittstelle: S1. Umsetzung: S3.
+
+```python
+model = create_mixing_model(settings)  # im Betrieb verwendetes Modell
+```
+
+| Element | Bedeutung |
+|---|---|
+| `model.name: str` | Kennung der Variante |
+| `model.predict(fractions) -> Lab` | Farbe einer Mischung. `fractions`: fünf Anteile mit Summe 1 (F20). |
+| `model.predict_many(fractions) -> ndarray` | Feld (n, 5) ergibt Feld (n, 3) mit L, a, b |
+| `model.fit(points) -> FitReport` | Modell aus Datenpunkten erstellen; Rückgabe ist die Güte auf diesen Punkten |
+| `model.save(path)` / `Klasse.load(path)` | speichern und laden |
+| `evaluate_model(model, points) -> FitReport` | Güte auf beliebigen Punkten, für den Vergleich auf Prüfdaten (T06) |
+
+`DataPoint`: `volumes_ml` (gesamter Becherinhalt zum Zeitpunkt der Messung, fünf Werte in ml), `lab` (gemessene Farbe), `channels` (dieselbe Messung als zehn normierte Sensorwerte von 0 bis 1 aus `SensorCalibrator.normalise`, oder `None`). `channels` braucht das lineare Absorptionsmodell auf den Spektralkanälen (F24). `point.fractions()` ergibt die Anteile.
+
+`FitReport`: `n_points`, `mean_delta_e`, `max_delta_e`.
+
+`create_mixing_model(settings)` lädt `settings.paths.models_dir / "mischmodell.json"`, falls vorhanden, sonst ein ungefittetes Modell. S3 ersetzt den Rumpf dieser Funktion und regelt dort die Auswahl der Variante (F24).
+
+Platzhalter: Beer-Lambert in drei Bändern (lineares RGB) mit geschätzten Koeffizienten; `fit` passt sie mit nichtnegativer Ausgleichsrechnung an.
+
+## 6. Optimierer (`klex.color.optimizer`)
+
+Schnittstelle: S1. Umsetzung: S3.
+
+```python
+optimizer = create_optimizer(model, settings)
+recipe = optimizer.first_recipe(target)  # F21, F22, F23
+correction = optimizer.correction(target, cup_ml, measured)  # F43, F44
+```
+
+`Recipe`:
+
+| Feld | Bedeutung |
+|---|---|
+| `target` | gewünschte Zielfarbe |
+| `aimed_at` | aufgehellte Zielfarbe, auf die gerechnet wurde (F23) |
+| `volumes_ml` | fünf Mengen in ml, keine negativ, Summe = `mixing.first_mix_ml` (F21, F32) |
+| `predicted` | Vorhersage des Modells für dieses Rezept |
+| `expected_delta_e` | Delta E zwischen `predicted` und `aimed_at`. Das ist die «erwartete Abweichung», die vor dem Start angezeigt und mit der Schwelle verglichen wird (F22). |
+| `delta_e_to_target` | Delta E zwischen `predicted` und `target`. Enthält die gewollte Aufhellung und ist deshalb kein Mass für die Erreichbarkeit. |
+| `reachable` | `expected_delta_e <= mixing.unreachable_delta_e`. Bei `False` wird der Vorgang nicht gestartet. |
+
+Das Rezept wird auch dann geliefert, wenn es nicht erreichbar ist, damit das Dashboard die Abweichung zeigen kann.
+
+`correction(target, cup_ml, measured=None)`: `cup_ml` ist der bisher dosierte Becherinhalt, `measured` die letzte Messung davon (damit der Optimierer die Lücke zwischen Modell und Wirklichkeit berücksichtigen kann).
+
+`Correction`:
+
+| Feld | Bedeutung |
+|---|---|
+| `additions_ml` | fünf Zugaben in ml, nie negativ; Becherinhalt plus Zugaben überschreitet `mixing.max_volume_ml` nie (F43) |
+| `predicted` | erwartete Farbe nach der Zugabe |
+| `expected_delta_e` | erwartetes Delta E zur Zielfarbe nach der Zugabe |
+| `current_delta_e` | Delta E zur Zielfarbe vor der Zugabe |
+| `improves` | `False`: Laut Modell bringt keine Zugabe innerhalb der Volumengrenze eine Verbesserung. Dann sind alle Zugaben 0, und der Kreislauf endet mit `EndReason.NO_IMPROVEMENT` (F44). |
+
+Platzhalter: Zufallssuche über Kandidaten statt `scipy.optimize`. Für dieselbe Frage liefert er dieselbe Antwort.
+
+## 7. Sensorkalibrierung (`klex.color.sensor_calibration`)
+
+Schnittstelle: S1. Umsetzung: S3.
+
+```python
+calibrator = create_sensor_calibrator(settings)
+calibration = calibrator.calibrate(dark, white, patches)  # F41
+lab = calibrator.to_lab(reading, calibration)
+```
+
+| Element | Bedeutung |
+|---|---|
+| `calibrate(dark, white, patches) -> SensorCalibration` | `dark`: Messwert mit LED aus. `white`: LED ein, weisser Untergrund. `patches`: Liste von (Messwert, Herstellerwert als `Lab`) je Farbfeld an der Messposition. Jeder Messwert ist bereits ein Mittelwert (F40). |
+| `normalise(reading, calibration) -> ndarray` | zehn Werte, 0 für dunkel und 1 für weiss: (roh − dunkel) / (weiss − dunkel) |
+| `to_lab(reading, calibration) -> Lab` | Farbe eines Messwerts |
+
+`SensorCalibration` ist reine Daten: `method` (welcher Kalibrator sie erzeugt hat), `dark`, `white` (je zehn Rohwerte), `matrix` (Bedeutung legt `method` fest), `n_patches`, `residual_delta_e` (mittleres Delta E auf den Kalibrierfeldern), `to_dict()` / `from_dict()` für die Datenbank.
+
+Platzhalter: eine Matrix von den acht Spektralkanälen nach XYZ per Ausgleichsrechnung, danach Umrechnung nach CIELAB.
+
+## 8. Bildverarbeitung (`klex.vision`)
+
+Schnittstelle: S1. Umsetzung: S2.
+
+```python
+vision = create_vision(settings)
+calibration = vision.calibrate(frame, card)  # F11
+colours = vision.dominant_colours(frame, calibration)  # F12
+```
+
+| Element | Bedeutung |
+|---|---|
+| `calibrate(frame, card) -> CameraCalibration` | Korrekturmatrix aus einem Bild der Referenzkarte. Wirft `ValueError`, wenn die Karte nicht auswertbar ist. |
+| `to_lab(pixels, calibration) -> ndarray` | Kamera-RGB (`uint8`, Form (..., 3)) nach CIELAB, gleiche Form |
+| `dominant_colours(frame, calibration) -> list[DominantColour]` | drei bis fünf dominante Farben des Gegenstands, grösster Anteil zuerst. Weniger, wenn das Bild nicht so viele verschiedene Farben enthält. |
+
+`DominantColour`: `lab`, `share` (Anteil an den ausgewerteten Bildpunkten, 0 bis 1).
+
+`CameraCalibration` ist reine Daten: `method`, `matrix` (Bedeutung legt `method` fest), `card` (Name der Karte), `n_patches`, `residual_delta_e`, `to_dict()` / `from_dict()`.
+
+Platzhalter: erwartet die Karte bildfüllend (so rendert sie der Simulator), rechnet eine 3×3-Matrix nach XYZ und gruppiert die Bildpunkte mit k-means. Er trennt den Gegenstand **nicht** vom Boden der Fotobox: Der Boden erscheint als eigene, meist grösste Farbe. Das zu lösen ist Aufgabe von S2.
+
+## 9. Zustände und Endgründe (`klex.control`)
+
+Besitzer der Namen: S1. Zustandsautomat: S4.
+
+`State` (Werte sind die deutschen Namen aus F03, sie werden so angezeigt): `IDLE` Leerlauf, `CAPTURE` Erfassen, `SELECT` Auswahl, `RECIPE` Rezept, `DOSE` Dosieren, `STIR` Rühren, `MEASURE` Messen, `EVALUATE` Bewerten, `CORRECT` Korrigieren, `DONE` Fertig, `ABORT` Abbruch.
+
+`EndReason` (wird in der Datenbank gespeichert; das Dashboard übersetzt in deutschen Text):
+
+| Wert | Bedeutung | Anforderung |
+|---|---|---|
+| `reached` | Delta E unter dem Grenzwert | F42 |
+| `max_rounds` | maximale Anzahl Durchgänge | F44 |
+| `max_volume` | maximales Volumen | F44 |
+| `max_time` | maximale Gesamtzeit | F44 |
+| `no_improvement` | Verbesserung nur durch Entnahme möglich | F44 |
+| `unreachable` | vor dem Start abgelehnt | F22 |
+| `user_abort` | Abbruch im Dashboard | F05 |
+| `emergency_stop` | Not-Aus | F61 |
+| `fault` | Störung | F63 |
+
+## 10. Datenbank (`klex.api.db`)
+
+Besitzer: S1. Nutzer: S4 (schreibt), S5 (liest, CSV-Export F45).
+
+```python
+from klex.api.db import Database, CalibrationKind, RunMode, EventKind
+
+db = Database(settings.paths.database)  # legt Datei und Schema an; ":memory:" für Tests
+```
+
+SQLite über `sqlite3`. Ein `Database`-Objekt darf von mehreren Threads gemeinsam benutzt werden. Zeitpunkte sind `datetime` mit Zeitzone; ohne Angabe von `at` gilt die aktuelle Zeit. Im Simulator `at=hw.clock.wall()` übergeben, damit die Zeiten zur virtuellen Zeit passen. Die Schemaversion steht in `PRAGMA user_version` (`db.schema_version()`, aktuell 1). Schemaänderungen werden als neuer Eintrag an `_MIGRATIONS` angehängt, bestehende Einträge nie geändert.
+
+### Kalibrierungen (F53)
+
+| Methode | Bedeutung |
+|---|---|
+| `save_calibration(kind, data, at=None, note="") -> int` | speichert eine Kalibrierung mit Datum. Ältere bleiben erhalten. |
+| `latest_calibration(kind) -> CalibrationRecord \| None` | die gültige (neueste) |
+| `list_calibrations(kind=None) -> list[CalibrationRecord]` | neueste zuerst |
+
+`kind`: `CalibrationKind.PUMP` (`data` = `PumpCalibration.to_dict()`), `CAMERA` (`CameraCalibration.to_dict()`), `SENSOR` (`SensorCalibration.to_dict()`). `CalibrationRecord`: `id`, `kind`, `created_at`, `data`, `note`.
+
+### Datenpunkte (F51)
+
+| Methode | Bedeutung |
+|---|---|
+| `add_data_point(point, series, at=None, source="") -> int` | speichert einen `DataPoint` |
+| `list_data_points(series=None) -> list[DataPointRecord]` | älteste zuerst |
+
+`series` ist eine frei gewählte Kennung des Bechers: Kumulative Datenpunkte desselben Bechers teilen sie. `DataPointRecord`: `id`, `created_at`, `series`, `point`, `source`.
+
+### Vorgänge und Durchgänge (F45)
+
+| Methode | Bedeutung |
+|---|---|
+| `start_run(mode, target, target_source="", series=None, at=None) -> int` | neuer Vorgang. `mode`: `RunMode.MIX` oder `RunMode.SELFTEST`. `series` fasst die Vorgänge eines Selbsttests zusammen (F52). |
+| `set_run_recipe(run_id, recipe_ml, expected_delta_e)` | Rezept der Erstmischung und erwartete Abweichung |
+| `add_round(run_id, number, dosed_ml, cup_ml, measured=None, delta_e=None, outcome=None, at=None) -> int` | ein Durchgang |
+| `finish_run(run_id, end_reason, final_delta_e=None, at=None)` | Abschluss mit `EndReason` |
+| `get_run(run_id) -> RunRecord`, `list_runs(limit=100, offset=0, series=None)` | neueste zuerst |
+| `list_rounds(run_id) -> list[RoundRecord]` | in Reihenfolge der Durchgänge |
+
+`RunRecord`: `id`, `mode`, `series`, `started_at`, `finished_at`, `target`, `target_source`, `recipe_ml`, `expected_delta_e`, `end_reason` (`None`, solange der Vorgang läuft), `final_delta_e`.
+
+`RoundRecord`: `id`, `run_id`, `number` (1 ist die Erstmischung, 2 die erste Korrektur), `created_at`, `dosed_ml` (in diesem Durchgang zugegeben), `cup_ml` (gesamter Becherinhalt danach), `measured` (`None`, wenn vor der Messung abgebrochen wurde), `delta_e`, `outcome` (`EndReason`-Wert, wenn der Vorgang in diesem Durchgang endete, sonst `None`).
+
+Unbekannter Vorgang oder doppelte Durchgangsnummer werfen `DatabaseError`.
+
+### Ereignisprotokoll (F05, F61, F62, F63)
+
+| Methode | Bedeutung |
+|---|---|
+| `log_event(kind, message, run_id=None, details=None, at=None) -> int` | Eintrag. `message` ist deutscher Text für das Dashboard, `details` ein beliebiges JSON-Objekt (zum Beispiel der eingefrorene Zustand bei Not-Aus). |
+| `list_events(limit=100, kind=None, run_id=None) -> list[EventRecord]` | neueste zuerst |
+
+`EventKind`: `emergency_stop`, `fault`, `abort`, `acknowledge`, `info`. `EventRecord`: `id`, `created_at`, `kind`, `message`, `run_id`, `details`.
+
+## 11. Ein Durchgang im Zusammenhang
+
+So greifen die Schnittstellen in einem Mischvorgang ineinander. Das ist eine Lesehilfe, kein fertiger Ablauf: Zustände, Grenzen und Fehlerbehandlung baut S4.
+
+```python
+recipe = optimizer.first_recipe(target)
+if not recipe.reachable:
+    ...  # F22: nicht starten
+
+cup = (0.0,) * 5
+additions = recipe.volumes_ml
+for number in range(1, settings.mixing.max_rounds + 1):
+    for channel, ml in enumerate(additions):  # F30: nacheinander
+        if ml > 0:
+            run = hw.pumps.run(channel, pumps.seconds_for(channel, ml))
+            dosed[channel] = pumps.volume_for(channel, run.actual_s)  # F31
+    cup = add_volumes(cup, dosed)
+
+    hw.stirrer.on()  # F33
+    hw.clock.sleep(settings.stirring.stir_time_s, cancel)
+    hw.stirrer.off()
+    hw.clock.sleep(settings.stirring.settle_time_s, cancel)
+
+    hw.sensor.set_led(True)  # F40
+    reading = average_readings([hw.sensor.read() for _ in range(n)])
+    measured = calibrator.to_lab(reading, sensor_calibration)
+    delta_e = measured.delta_e(target)  # F42
+    db.add_round(run_id, number, dosed, cup, measured, delta_e, at=hw.clock.wall())
+
+    if delta_e <= settings.mixing.delta_e_limit:
+        ...  # erreicht
+    correction = optimizer.correction(target, cup, measured)  # F43
+    if not correction.improves:
+        ...  # F44
+    additions = correction.additions_ml
+```
