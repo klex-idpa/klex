@@ -31,7 +31,12 @@ from klex.hal.sim import CardScene, ObjectScene
 from klex.protokoll.bench import Bench, NotRunnable
 from klex.protokoll.entry import Entry
 from klex.protokoll.web import Browser, Dashboard
-from klex.vision.repeatability import measure_repeatability
+from klex.vision.repeatability import (
+    PatchRepeatability,
+    RepeatabilityReport,
+    default_patches,
+    measure_repeatability,
+)
 
 LIMIT_REASONS = (
     EndReason.MAX_ROUNDS,
@@ -353,24 +358,74 @@ def t03(bench: Bench, e: Entry) -> None:
 # T04 -----------------------------------------------------------------------------
 
 
+def _lay_patch(lab: Lab) -> Callable[[object], None]:
+    """The simulated person lays one strip of the fan at the patch place."""
+    return lambda hw: setattr(hw.world, "scene", ObjectScene(((lab, 1.0),), coverage=0.3))
+
+
+def _repeat_single_patches(bench: Bench, calibration) -> RepeatabilityReport:
+    """T04 with a reference without a grid: one patch at a time at the patch place."""
+    c = bench.controller
+    camera = bench.settings.camera
+    card = c.card
+    results = []
+    chosen = default_patches(card, camera.repeat_patches)
+    for number, index in enumerate(chosen, start=1):
+        patch = card.patches[index]
+        bench.person.do(
+            f"Farbfeld «{patch.name}» in der Fotobox an den Messort legen (wie bei der "
+            f"Kalibrierung) und die Tür schliessen (Feld {number} von {len(chosen)}).",
+            act=_lay_patch(patch.lab),
+        )
+        # The camera is no actuator: it is read directly while the Controller idles.
+        labs = [
+            c.vision.patch_colour(bench.hw.camera.capture(), calibration)
+            for _ in range(camera.repeat_captures)
+        ]
+        values = np.array([lab.as_tuple() for lab in labs])
+        mean = Lab.from_array(values.mean(axis=0))
+        results.append(
+            PatchRepeatability(
+                index=index,
+                name=patch.name,
+                nominal=patch.lab,
+                captures=tuple(labs),
+                mean=mean,
+                spread_delta_e=_spread(labs),
+                deviation_delta_e=mean.delta_e(patch.lab),
+            )
+        )
+    return RepeatabilityReport(tuple(results), camera.repeat_captures, camera.repeat_delta_e)
+
+
 def t04(bench: Bench, e: Entry) -> None:
     c = bench.controller
     bench.require("camera")
     calibration = bench.camera_calibration()
-    bench.person.do(
-        "Referenzfarbkarte in die Fotobox legen (gleiche Lage wie bei der Kalibrierung) "
-        "und die Tür schliessen.",
-        act=lambda hw: setattr(hw.world, "scene", CardScene(c.card)),
-    )
-    # The camera is no actuator: it is read directly while the Controller idles.
-    report = measure_repeatability(
-        bench.hw.camera.capture, c.vision, calibration, c.card, bench.settings
-    )
-    bench.person.do(
-        "Referenzfarbkarte wieder entnehmen.",
-        act=lambda hw: setattr(hw.world, "scene", ObjectScene()),
-    )
-    e.table("Felder der Referenzkarte", report.rows())
+    if bench.camera_calibrated_from_patches():
+        way = "einzelne Farbfelder am Messort (Farbfächer)"
+        report = _repeat_single_patches(bench, calibration)
+        bench.person.do(
+            "Farbfeld wieder entnehmen.",
+            act=lambda hw: setattr(hw.world, "scene", ObjectScene()),
+        )
+    else:
+        way = "Referenzkarte mit Raster, ein Bild für alle Felder"
+        bench.person.do(
+            "Referenzfarbkarte in die Fotobox legen (gleiche Lage wie bei der Kalibrierung) "
+            "und die Tür schliessen.",
+            act=lambda hw: setattr(hw.world, "scene", CardScene(c.card)),
+        )
+        # The camera is no actuator: it is read directly while the Controller idles.
+        report = measure_repeatability(
+            bench.hw.camera.capture, c.vision, calibration, c.card, bench.settings
+        )
+        bench.person.do(
+            "Referenzfarbkarte wieder entnehmen.",
+            act=lambda hw: setattr(hw.world, "scene", ObjectScene()),
+        )
+    e.table("Felder der Referenz", report.rows())
+    e.fact("Referenz", f"{c.card.name}, {way}")
     e.fact("Aufnahmen pro Feld", report.captures)
     e.fact("Mittlere Abweichung vom Sollwert", f"Delta E {report.mean_deviation_delta_e:.2f}")
     e.fact("Restabweichung der Kamerakalibrierung", f"Delta E {calibration.residual_delta_e:.2f}")
