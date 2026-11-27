@@ -117,9 +117,10 @@ class CalibrationMixin(ModesMixin):
         message = None
         try:
             result = self.vision.calibrate(frame, self.card)
-        except ValueError:
+        except ValueError as exc:
+            # A misplaced or wrong card: say why and let the user try again.
             result = None
-            message = "Die Referenzkarte ist im Bild nicht auswertbar."
+            message = f"Die Referenzkarte ist nicht auswertbar ({exc})."
         with self._lock:
             session.result = result
             self._message = message
@@ -215,7 +216,8 @@ class CalibrationMixin(ModesMixin):
                     ) from None
                 kind, note = CalibrationKind.SENSOR, f"{len(patches)} patches"
             self.db.save_calibration(kind, value.to_dict(), at=at, note=note)
-            self._activate(kind, value, at)
+            # The date as the database keeps it, so that it reads the same after a restart.
+            self._activate(kind, value, self.db.latest_calibration(kind).created_at)
             self._end_session()
 
     def _calibration_info(self) -> CalibrationInfo | None:

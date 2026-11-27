@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import numpy as np
+
 from klex.api.db import CalibrationKind, Database, EventKind
 from klex.color.lab import Lab
 from klex.color.mix import EMPTY, Volumes, as_volumes, total_ml
@@ -54,6 +56,7 @@ from klex.control.status import (
     plain,
 )
 from klex.hal.interfaces import (
+    N_SENSOR_VALUES,
     Component,
     DisplayStatus,
     Fault,
@@ -664,10 +667,24 @@ class Core:
                 continue
             try:
                 value = load(record.data)
-            except (KeyError, TypeError, ValueError):
-                log.exception("stored %s calibration is unreadable", kind.value)
+                self._probe_calibration(kind, value)
+            except (KeyError, TypeError, ValueError) as exc:
+                # Made by an earlier method or damaged: the user repairs this
+                # through the calibration flow, it is no reason to refuse to start.
+                self._log_event(
+                    EventKind.INFO,
+                    f"Gespeicherte Kalibrierung ({kind.value}) ist ungültig, bitte neu kalibrieren",
+                    details={"error": str(exc)},
+                )
                 continue
             self._activate(kind, value, record.created_at)
+
+    def _probe_calibration(self, kind: CalibrationKind, value: Any) -> None:
+        """Raise ``ValueError`` if the current implementation cannot use it."""
+        if kind is CalibrationKind.CAMERA:
+            self.vision.to_lab(np.zeros((1, 3), dtype=np.uint8), value)
+        elif kind is CalibrationKind.SENSOR:
+            self.calibrator.to_lab(SensorReading.from_array(np.ones(N_SENSOR_VALUES)), value)
 
     def _activate(self, kind: CalibrationKind, value: Any, at: datetime) -> None:
         with self._lock:

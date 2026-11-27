@@ -65,8 +65,13 @@ class MixingMixin(Core):
         self._checkpoint()
         colours = self.vision.dominant_colours(frame, calibration)
         with self._lock:
-            self._candidates = tuple(colours)
-            self._machine.to(State.SELECT)
+            if colours:
+                self._candidates = tuple(colours)
+                self._machine.to(State.SELECT)
+            else:
+                # An empty box is the user's to fix, not a fault.
+                self._end_session()
+                self._message = "Kein Gegenstand erkannt: Die Fotobox scheint leer zu sein."
 
     def _job_recipe(self, target: Lab, source: str) -> None:
         with self._lock:
