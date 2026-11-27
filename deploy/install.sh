@@ -76,13 +76,37 @@ sudo systemctl daemon-reload
 sudo systemctl enable klex.service klex-backup.timer
 sudo systemctl start klex-backup.timer
 
+# On a fresh Raspberry Pi OS (Debian 13, Pi 5) both buses appear at once and
+# the first user is already in all groups, so usually nothing is left to do.
+# The service gets its groups from the unit anyway; only shell sessions that
+# were open before a group was added lack it until the next login.
+missing=""
+for node in /dev/i2c-1 /dev/spidev0.0; do
+    [ -e "$node" ] || missing="$missing $node"
+done
+new_groups=""
+for group in i2c spi gpio video; do
+    if getent group "$group" >/dev/null && ! id -nG | tr ' ' '\n' | grep -qx "$group"; then
+        new_groups="$new_groups $group"
+    fi
+done
+
 cat <<TEXT
 
 Fertig. Nächste Schritte:
-  1. Neu starten (sudo reboot), damit I2C, SPI und die Gruppen gelten.
-  2. Hardware einzeln prüfen: docs/installation.md, Abschnitt Inbetriebnahme.
-  3. WLAN des Geräts einrichten: ./deploy/wlan-ap.sh
-Der Dienst klex startet ab dem nächsten Neustart von selbst.
-  Zustand:   systemctl status klex
-  Meldungen: journalctl -u klex -f
+  1. Hardware einzeln prüfen: docs/installation.md, Abschnitt Inbetriebnahme.
+  2. WLAN des Geräts einrichten: ./deploy/wlan-ap.sh
+Der Dienst klex ist eingerichtet und startet ab dem nächsten Einschalten von selbst.
+  Sofort starten: sudo systemctl start klex
+  Zustand:        systemctl status klex
+  Meldungen:      journalctl -u klex -f
 TEXT
+if [ -n "$missing" ]; then
+    echo
+    echo "NEUSTART NÖTIG: es fehlt$missing. Danach sind I2C und SPI da (sudo reboot)."
+elif [ -n "$new_groups" ]; then
+    echo
+    echo "Neu dazugekommene Gruppen:$new_groups. Für die Skripte in tools/ einmal ab- und wieder anmelden."
+else
+    echo "Ein Neustart ist nicht nötig."
+fi

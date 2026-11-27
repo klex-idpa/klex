@@ -99,3 +99,13 @@ def test_pump_bank_tool_runs_every_pump_once(device, capsys):
     assert started == [0, 1, 2, 3, 4]
     assert device.bus.pca.active() == {}
     assert run("pumpenbanktest", device, "--channel", "7") == 2
+
+
+def test_estop_tool_does_not_count_the_state_at_start(device, capsys):
+    # On the real Pi, with nothing wired, the input reads high from the start:
+    # "pressed", but not a change, and printed once.
+    device.gpio.open_input(27, True).level = True
+    assert run("notaustest", device, "--seconds", "0.05") == 0
+    out = capsys.readouterr().out
+    assert "jetzt: GEDRÜCKT" in out and "0 Wechsel" in out
+    assert out.count("GEDRÜCKT") == 1

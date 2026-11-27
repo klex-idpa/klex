@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 
 from _common import build, start
 
@@ -27,14 +28,16 @@ def main(argv: list[str] | None = None, hardware=None) -> int:
     changes: list[bool] = []
 
     def report(pressed: bool) -> None:
+        if not started:  # the state at start is printed below, it is no change
+            return
         changes.append(pressed)
-        print(
-            f"  {hw.clock.wall():%H:%M:%S}  {'GEDRÜCKT' if pressed else 'entriegelt'}", flush=True
-        )
+        print(f"  {datetime.now():%H:%M:%S}  {'GEDRÜCKT' if pressed else 'entriegelt'}", flush=True)
 
+    started = False
     estop.subscribe(report)
     if not start(estop, "Not-Aus-Eingang"):
         return 1
+    started = True
     try:
         pressed = estop.is_pressed()
         print(
