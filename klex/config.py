@@ -74,6 +74,9 @@ class DosingSettings:
     calibration_run_s: float = 20.0  # F53: fixed run time of the guided calibration
     test_dose_ml: float = 20.0  # T03
     max_run_s: float = 150.0  # a single pump run longer than this is refused
+    # F53: every second run of the guided pump calibration is this short, so
+    # that two different run times separate flow rate and afterflow.
+    calibration_short_run_s: float = 5.0
     pause_between_pumps_s: float = 0.3
 
 
@@ -126,6 +129,24 @@ class ModelSettings:
 @dataclass(frozen=True)
 class SelftestSettings:
     targets_per_run: int = 3  # F52
+
+
+@dataclass(frozen=True)
+class ControlSettings:
+    """Values of the control layer (session S4). None is from the Pflichtenheft."""
+
+    # F63: without a sign of life from the dashboard for this long, a running
+    # flow is stopped safely. 0 switches the monitoring off (tests, demo).
+    heartbeat_timeout_s: float = 5.0
+    # Real seconds between two looks of the watchdog thread at the heartbeat.
+    watchdog_interval_s: float = 0.2
+    # Longest uninterrupted wait inside a flow. After each slice the flow
+    # looks for a stop request and a lost connection.
+    poll_interval_s: float = 0.5
+    # F51: size of the first random mix in an empty cup and of every further
+    # random addition. A cup change is asked for once the next one no longer fits.
+    data_capture_first_ml: float = 30.0
+    data_capture_addition_ml: float = 12.0
 
 
 @dataclass(frozen=True)
@@ -182,6 +203,7 @@ class Settings:
     vision: VisionSettings = field(default_factory=VisionSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
     selftest: SelftestSettings = field(default_factory=SelftestSettings)
+    control: ControlSettings = field(default_factory=ControlSettings)
     wiring: WiringSettings = field(default_factory=WiringSettings)
     paths: PathSettings = field(default_factory=PathSettings)
 
