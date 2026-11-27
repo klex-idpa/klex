@@ -97,6 +97,8 @@ class SimWorld:
         self._cup = _Cup()
         self._pump_signal: int | None = None  # channel the driver commands
         self._pump_flowing = False  # liquid is really moving
+        self._pump_remaining_s = 0.0  # what is left of the commanded run
+        self._pump_signal_s = 0.0  # how long the current signal has been on
         self._run_factor = 1.0
         self._stirrer_signal = False
         self._turbulence = 0.0
@@ -195,15 +197,26 @@ class SimWorld:
 
     # Used by the simulated drivers ------------------------------------------
 
-    def set_pump_signal(self, channel: int | None) -> None:
+    def set_pump_signal(self, channel: int | None, seconds: float = float("inf")) -> None:
+        """Command one pump for ``seconds`` of virtual time, or all pumps off.
+
+        The run ends by itself after exactly ``seconds``, like a timer in the
+        driver. It does not depend on how punctually the caller comes back to
+        switch the signal off, which on a busy host can be late.
+        """
         with self.lock:
-            if channel == self._pump_signal:
-                return
             self._end_flow()
             self._pump_signal = channel
             if channel is not None:
+                self._pump_remaining_s = seconds
+                self._pump_signal_s = 0.0
                 self._run_factor = 1.0 + float(self.rng.normal(0.0, self.config.flow_noise))
-                self._pump_flowing = not self._estop_pressed
+                self._pump_flowing = seconds > 0 and not self._estop_pressed
+
+    def pump_signal_seconds(self) -> float:
+        """How long the current or last pump signal was on, in virtual seconds."""
+        with self.lock:
+            return self._pump_signal_s
 
     def set_stirrer_signal(self, on: bool) -> None:
         with self.lock:
@@ -258,7 +271,7 @@ class SimWorld:
             self._estop_pressed = pressed
             if pressed:
                 self._end_flow()
-            elif self._pump_signal is not None:
+            elif self._pump_signal is not None and self._pump_remaining_s > 0:
                 # A driver that still commands a pump lets it start again as
                 # soon as power is back. Only the software can prevent that.
                 self._pump_flowing = True
@@ -276,9 +289,16 @@ class SimWorld:
 
     def _step(self, dt: float) -> None:
         """Let ``dt`` seconds pass. Called by the clock with the lock held."""
-        if self._pump_flowing and self._pump_signal is not None:
+        if self._pump_signal is not None and self._pump_remaining_s > 0:
             channel = self._pump_signal
-            self._cup.unmixed[channel] += self.true_flow_ml_per_s[channel] * self._run_factor * dt
+            on = min(dt, self._pump_remaining_s)
+            self._pump_remaining_s -= on
+            self._pump_signal_s += on
+            if self._pump_flowing:
+                flow = self.true_flow_ml_per_s[channel] * self._run_factor
+                self._cup.unmixed[channel] += flow * on
+            if self._pump_remaining_s <= 0:
+                self._end_flow()
         if self._stirrer_signal and not self._estop_pressed:
             moved = self._cup.unmixed * (1.0 - math.exp(-dt / self.config.mix_time_constant_s))
             self._cup.unmixed = self._cup.unmixed - moved

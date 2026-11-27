@@ -251,14 +251,20 @@ def test_cancelled_sleep_returns_early(hw):
 
 
 def test_speed_factor_follows_real_time():
+    # The volume is exact however busy the host is (see test_sim_time.py), so
+    # only a lower bound on the real time is asserted.
+    reference = create_sim_hardware()
+    reference.initialise()
+    reference.pumps.run(0, 10.0)
+
     hw = create_sim_hardware(config=SimConfig(speed=200.0))
     hw.initialise()
     started = time.perf_counter()
     run = hw.pumps.run(0, 10.0)
     elapsed = time.perf_counter() - started
-    assert run.completed
-    assert 0.03 < elapsed < 1.0
-    assert hw.world.cup_volumes()[0] == pytest.approx(10.4, rel=0.1)
+    assert run.completed and run.actual_s == 10.0
+    assert elapsed >= 10.0 / 200.0
+    assert hw.world.cup_volumes()[0] == pytest.approx(reference.world.cup_volumes()[0], rel=1e-9)
 
 
 def test_same_seed_same_device():
