@@ -860,7 +860,7 @@ Eine Zugabe, die den Becher über `max_volume_ml` füllen würde, wird vor dem D
 | Befehl | erlaubt | Wirkung |
 |---|---|---|
 | `abort()` | solange ein Ablauf arbeitet (`busy`); in Auswahl und Rezept; im Selbsttest zwischen zwei Zielfarben | Arbeitet ein Ablauf: Aktoren sofort aus, Zustand Abbruch, `end_reason = user_abort`, protokolliert. Wartet das Gerät nur auf den Benutzer: direkt zurück in Leerlauf (es muss nichts gesichert werden), ebenfalls protokolliert. |
-| `acknowledge()` | Abbruch, Not-Aus nicht mehr gedrückt | Hardware neu initialisieren (schärft die Aktoren), zurück in Leerlauf. Bleibt eine Komponente gestört, steht sie in `status.hardware_faults`. |
+| `acknowledge()` | Abbruch, Not-Aus nicht mehr gedrückt | Hardware neu initialisieren (schärft die Aktoren), zurück in Leerlauf. Bleibt eine Komponente gestört, steht sie in `status.hardware_faults`. Der Befehl wartet, bis die Initialisierung versucht wurde (in der Regel Millisekunden). Lässt sich danach ein Aktor nicht in Betrieb nehmen oder nicht abschalten, wird er mit `CommandError` und deutschem Grund abgelehnt und das Gerät bleibt in Abbruch (siehe «Ausgang lässt sich nicht abschalten»). |
 | `heartbeat()` | immer | Lebenszeichen des Dashboards, siehe unten |
 
 **Datenerfassung (F51)**
@@ -904,7 +904,7 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 | `start_pump_calibration(channel)` | Leerlauf | Modus `calibrate_pump` für einen Kanal |
 | `run_pump_calibration(seconds=None)` | kein Lauf ohne eingegebene Menge offen | Pumpe läuft feste Zeit. Ohne Angabe abwechselnd `dosing.calibration_run_s` und `dosing.calibration_short_run_s`: Erst zwei verschiedene Laufzeiten trennen Fördermenge und Nachlauf. |
 | `enter_pump_amount(measured_ml)` | nach einem Lauf | gemessene Menge; Fördermenge und Nachlauf werden aus allen Läufen neu berechnet |
-| `start_camera_calibration()` | Leerlauf | Modus `calibrate_camera` (ein Bild einer Karte mit Raster; für Einzelfelder siehe unten) |
+| `start_camera_calibration()` | Leerlauf, Referenz hat ein Raster | Modus `calibrate_camera` (ein Bild einer Karte mit Raster; für Einzelfelder siehe unten) Ist die geladene Referenz eine Liste einzelner Felder (`card.is_list`), steht der Befehl nicht in `allowed_commands` und wird mit dem Hinweis auf die Kalibrierung mit Einzelfeldern abgelehnt. |
 | `capture_camera_calibration()` | Modus `calibrate_camera` | Referenzkarte aufnehmen, Korrektur berechnen. Karte nicht auswertbar: `status.message` nennt den Grund, erneuter Versuch möglich, keine Störung. |
 | `start_sensor_calibration()` | Leerlauf | Modus `calibrate_sensor` |
 | `measure_sensor_step(patch=None)` | Modus `calibrate_sensor` | misst den anstehenden Schritt: Dunkelwert (LED aus), Weisswert, dann Feld um Feld der Karte. `patch` wählt ein Feld ausser der Reihe oder misst es neu. |
@@ -955,7 +955,7 @@ Meldungen in `status.message`, alle deutsch, keine ist eine Störung, jeder Schr
 
 Die Gründe kommen aus `CalibrationError.reason` und `.patch` der Bildverarbeitung (`klex.control.texts.calibration_problem`), auch bei der Kalibrierung mit Karte («Die Referenzkarte ist nicht auswertbar: Farbfeld 3 ...»). Der englische Fehlertext steht im Ereignisprotokoll.
 
-**Welche Kamerakalibrierung das Dashboard zuerst anbietet:** `status.camera_calibration_default`, `"patches"` (Standard) oder `"card"`, aus der Einstellung `control.camera_calibration_default`. Die andere bleibt erreichbar.
+**Welche Kamerakalibrierung das Dashboard zuerst anbietet:** `status.camera_calibration_default`, `"patches"` (Standard) oder `"card"`, aus der Einstellung `control.camera_calibration_default`. Die andere bleibt erreichbar. Ist die geladene Referenz eine Liste einzelner Felder, lautet der Wert unabhängig von der Einstellung `"patches"`, weil nur dieser Ablauf zu einer Liste passt.
 
 **Kamera und Sensor bleiben zwei getrennte Abläufe**, auch wenn beide dieselbe Referenzliste abarbeiten. Die Kamera sieht das Feld in der Fotobox, der Sensor an der Messposition über dem Becher: Ein Feld liegt nie an beiden Orten zugleich. Ein gemeinsamer Durchgang hiesse, jedes Feld zweimal umzulegen und zwei Abläufe mit eigenen Fehlern und eigenem Abschluss zu verschränken. Getrennt arbeitet der Benutzer den Fächer zweimal durch, jedes Mal an einem Ort; die Reihenfolge der Felder ist in beiden Abläufen dieselbe.
 
@@ -979,13 +979,16 @@ Die Gründe kommen aus `CalibrationError.reason` und `.patch` der Bildverarbeitu
 | `candidates` | dominante Farben nach dem Erfassen (`DominantColour`) |
 | `recipe` | `Recipe` der Erstmischung mit `expected_delta_e` und `reachable` |
 | `cup_ml` | Becherinhalt laut Buchführung, fünf Werte; `cup_total_ml` die Summe |
+| `cup_uncertain` | `True`: Die Buchführung des Bechers gilt nicht mehr, weil sich eine Pumpe nicht sicher abschalten liess. Der Becher ist zu verwerfen. Bleibt bis zum erfolgreichen Quittieren. |
 | `last_measurement`, `last_delta_e` | letzte Messung und ihr Delta E zur Zielfarbe |
 | `last_channels` | dieselbe Messung als zehn normierte Sensorwerte (wie `DataPoint.channels`), sonst `None` |
 | `history` | Durchgänge des laufenden Vorgangs (`RoundInfo`: `number`, `dosed_ml`, `cup_ml`, `measured`, `delta_e`, `outcome`, `duration_s`). Für das Delta E pro Durchgang und das Soll-Ist-Farbfeld. |
 | `run_id` | Vorgang in der Datenbank |
-| `end_reason`, `reason_text` | Grund für Fertig oder Abbruch (`EndReason`) und derselbe als deutscher Text, bei einer Störung mit der Komponente. Texte der Endgründe: `klex.control.END_REASON_TEXT`. |
+| `end_reason`, `reason_text` | Grund für Fertig oder Abbruch (`EndReason`) und derselbe als deutscher Text, bei einer Störung mit der Komponente. Texte der Endgründe: `klex.control.END_REASON_TEXT`. Solange ein Aktor sich nicht sicher abschalten lässt, steht hier stattdessen `alarm_text`, damit die Handlungsanweisung überall erscheint, wo der Grund gezeigt wird. |
 | `fault` | `FaultInfo` der Störung, die zum Abbruch führte: `source` (Komponente, `dashboard` oder `internal`), `kind` (`missing`, `timeout`, `io`, `connection`, `internal`), `message` (deutsch), `detail` (englisch, technisch) |
 | `estop_pressed` | Not-Aus ist im Moment gedrückt |
+| `unsafe_actuators` | Aktoren (`pumps`, `stirrer`), bei denen nicht sicher ist, dass sie aus sind; leer im Normalbetrieb |
+| `alarm_text` | deutsche Handlungsanweisung dazu («... Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist.»), sonst `None`. In jeder Ansicht deutlich zu zeigen. |
 | `hardware_faults` | Störungen, die beim Start oder beim letzten Quittieren gefunden wurden |
 | `calibrated` | Datum der gültigen Kalibrierung je Art (`pump`, `camera`, `sensor`), `None` wenn keine vorliegt |
 | `data_capture`, `selftest`, `calibration` | Angaben zum offenen Ablauf, sonst `None` |
@@ -1011,6 +1014,14 @@ Das Statusdisplay (F04) führt die Steuerung selbst aus dem Status nach: Zustand
 **Not-Aus (F61, F62).** Wirkt in jedem Zustand, auch im Leerlauf. Der Status behält den eingefrorenen Vorgang (Rezept, Durchgang, Becherinhalt, letzte Messung, `history`), dieselben Angaben stehen in `details` des Ereignisses `emergency_stop`. Solange der Taster gedrückt ist, ist kein Befehl erlaubt (`allowed_commands` leer). Nach dem Entriegeln bleibt das Gerät in Abbruch, erlaubt ist nur `acknowledge`.
 
 **Störungen (F63).** Sensor oder Kamera antworten nicht oder zu spät, ein Pumpenlauf endet unerwartet, die Verbindung zum Dashboard reisst ab, ein unerwarteter Fehler im Ablauf: sicherer Halt wie oben mit `end_reason = fault` und `status.fault`. Vor jedem Ablauf, der dosiert, werden Pumpen, Rührer, Sensor und Not-Aus-Eingang abgefragt; fehlt etwas, endet der Ablauf, bevor eine Pumpe läuft. Eine Komponente, die beim Start oder beim letzten Quittieren fehlte (`status.hardware_faults`), gilt bis zum nächsten Quittieren als gestört, auch wenn sie inzwischen wieder antwortet: Ihr Treiber wurde nie in Betrieb genommen. Ein Ablauf, der sie braucht, endet mit der Störung dieser Komponente (zum Beispiel «Störung Kamera: keine Antwort»); nach dem Beheben quittiert der Benutzer, und die Komponente wird initialisiert.
+
+**Ausgang lässt sich nicht abschalten (F60, F63).** Der schlimmste Fall: Eine Pumpe oder der Rührer läuft weiter, obwohl die Software abgeschaltet hat (toter Bus, klemmender Schalter). Dann hilft nur der Not-Aus, weil er die Versorgung trennt.
+
+- **Erkennung.** Jede Störung der Pumpen oder des Rührers gilt als «nicht sicher aus», gleich welcher Art (`missing`, `timeout`, `io`) und gleich woher sie kommt: aus einem Pumpenlauf, vom Ausschalten des Rührers, von `hw.check()` nach jedem Halt (weil `safe_stop()` nie wirft, auch wenn es nicht abschalten konnte) oder von `hw.initialise()` beim Start und beim Quittieren. Die Schnittstelle der Hardware unterscheidet «antwortet falsch» nicht von «liess sich nicht abschalten»; der englische Meldungstext wird nicht ausgewertet. Die Steuerung nimmt deshalb den ungünstigeren Fall an.
+- **Anzeige.** `status.unsafe_actuators` nennt die Aktoren, `status.alarm_text` die Anweisung. Dieselbe Anweisung steht in `status.reason_text`, auf dem Statusdisplay (anstelle des Grunds) und einmal als Ereignis `fault` im Protokoll (`details`: `unsafe_actuators`, `cup_uncertain`). Texte: «Die Pumpen lassen sich nicht sicher abschalten. Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist.» und «Der Rührer lässt sich nicht sicher abschalten. Sofort Not-Aus drücken und gedrückt lassen, bis der Fehler behoben ist.» Sind die Pumpen betroffen, folgt «Der Becherinhalt ist unbekannt: Becher verwerfen.»
+- **Zustand.** Das Gerät geht in Abbruch, auch wenn die Störung schon beim Start besteht, und bleibt dort. Erlaubt ist nur `acknowledge`, und das wird abgelehnt, solange ein Aktor sich nicht initialisieren lässt oder `hw.check()` ihn noch meldet: «Quittieren ist noch nicht möglich. Die Pumpen lassen sich nicht sicher abschalten. Sofort Not-Aus drücken ...». Erst wenn der Ausgang wieder frei ist und ein neues Quittieren gelingt, wechselt das Gerät in Leerlauf; dabei werden die Ausgänge abgeschaltet und `unsafe_actuators`, `alarm_text` und `cup_uncertain` gelöscht. Wird der Not-Aus zu früh entriegelt, läuft der Aktor wieder an; die Anweisung bleibt deshalb bis zum gelungenen Quittieren stehen.
+- **Buchführung.** Was eine Pumpe nach einem gescheiterten Abschalten fördert, ist unbekannt. `status.cup_uncertain` ist dann `True`, ebenso `cup_uncertain` in den `details` des Ereignisses zum Halt. Die gebuchten Mengen (`cup_ml`, der gespeicherte Durchgang) sind die bis zum Abschaltbefehl und gelten nur noch als Untergrenze.
+
 
 **Verbindung zum Dashboard.** S5 ruft `controller.heartbeat()` regelmässig auf, solange mindestens ein Dashboard verbunden ist (Vorschlag: jede Sekunde, ausgelöst durch die Lebenszeichen des Browsers). Jeder Befehl zählt ebenfalls als Lebenszeichen. Bleibt es länger als `control.heartbeat_timeout_s` (5 s) aus, **während ein Ablauf arbeitet** (`busy`), ist das die Störung «Verbindung zum Dashboard verloren». Ohne arbeitenden Ablauf hat ein stilles Dashboard keine Folgen. `heartbeat_timeout_s = 0` schaltet die Überwachung ab (Tests, Vorführung).
 
