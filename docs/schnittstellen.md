@@ -1019,13 +1019,13 @@ Das Feld tut, was am echten Gerät eine Person von Hand tut: Not-Aus drücken un
 
 ## 14. Testprotokoll (`klex.protokoll`)
 
-Gebaut von S7. Führt die Tests aus Kapitel 8 mit Softwareteil durch und schreibt pro Lauf einen Protokolleintrag. Benutzt nur die Befehle des `Controller` (Abschnitt 12), `klex.vision.repeatability` (T04) und `klex.color.training` (T06). Kein anderes Modul hängt von diesem Paket ab.
+Gebaut von S7. Führt die Tests aus Kapitel 8 mit Softwareteil durch und schreibt pro Lauf einen Protokolleintrag. Benutzt nur die Befehle des `Controller` (Abschnitt 12), `klex.vision.repeatability` (T04), `klex.color.training` (T06), und für die Tests mit Dashboard die Anwendung und den Export aus `klex.api` (Abschnitt 13). Kein anderes Modul hängt von diesem Paket ab.
 
 ```
 uv run python -m klex.protokoll liste
 uv run python -m klex.protokoll T03 --wer "Name"
 uv run python -m klex.protokoll alle [--optik shares|path]
-uv run python -m klex.protokoll T12 --schritt sensor
+uv run python -m klex.protokoll T12 --schritt sensor   # oder kamera, dashboard
 uv run python -m klex.protokoll T01            # leeres Formular
 uv run python -m klex.protokoll formulare
 ```
@@ -1034,7 +1034,7 @@ Rückgabewert 0, wenn jeder durchgeführte Test bestanden ist, sonst 1; 2 bei ei
 
 | Element | Bedeutung |
 |---|---|
-| `CHECKS` | die Tests mit Softwareteil: T02 bis T09, T11, T12, T14, T15, T17. Je `Check(id, title, requirements, run, steps)` |
+| `CHECKS` | die Tests mit Softwareteil: T02 bis T09, T11 bis T15, T17. Je `Check(id, title, requirements, run, steps)` |
 | `FORMS` | leere Formulare für T01, T10, T16, T18, T19, T20 (`Form.to_markdown()`); alle zusammen stehen in `docs/testformulare.md` |
 | `open_bench(settings, person, optics=None, workdir=None)` | Kontextmanager: das Gerät für einen Protokolllauf, gestartet und im Leerlauf (`Bench`) |
 | `run_check(bench, check, writer=None) -> Entry` | führt einen Test durch, bringt das Gerät zurück in den Leerlauf, hängt den Eintrag an |
@@ -1042,9 +1042,11 @@ Rückgabewert 0, wenn jeder durchgeführte Test bestanden ist, sonst 1; 2 bei ei
 | `Result` | `bestanden`, `nicht bestanden`, `nicht durchgeführt` (Voraussetzung fehlt), `von Hand auszufüllen` (Formular) |
 | `Person` | die Person am Gerät: `do` (etwas tun, dann bestätigen), `now` (jetzt etwas tun, ohne Bestätigung), `read` (Zahl ablesen), `see` (Ja-Nein-Frage). `ConsolePerson` fragt auf der Konsole, `SimPerson` lässt den Simulator handeln und antworten |
 
-**Echtes Gerät.** Das Programm benutzt die Datenbank und die Kalibrierungen des Geräts. Der Dienst `klex` muss angehalten sein. Fehlt eine Kalibrierung oder das Modell, wird der Test als «nicht durchgeführt» eingetragen. Datenpunkte, die ein Test erzeugt (T05, T09, T15, T17 über die Datenerfassung, T07, T08, T11, T12, T14 als Durchgänge), bleiben in der Datenbank; ihre Serie beginnt mit der Test-ID oder `run-`.
+**Echtes Gerät.** Aufruf am Pi mit `.venv/bin/python -m klex.protokoll ...` (nicht `uv run`). Das Programm benutzt die Datenbank und die Kalibrierungen des Geräts. Der Dienst `klex` muss angehalten sein. Fehlt eine Kalibrierung oder das Modell, wird der Test als «nicht durchgeführt» eingetragen. Datenpunkte, die ein Test erzeugt (T05, T09, T15, T17 über die Datenerfassung, T07, T08, T11, T12, T14 als Durchgänge), bleiben in der Datenbank; ihre Serie beginnt mit der Test-ID oder `run-`.
 
 **Simulator.** Jeder Aufruf baut ein frisches simuliertes Gerät in einem temporären Ordner, kalibriert es über die geführten Abläufe, erfasst 50 Datenpunkte nach dem Erfassungsplan und erstellt das Modell (`klex.protokoll.prepare`). Die Datenbank eines echten Geräts wird nie berührt. `--optik` oder `KLEX_SIM_OPTICS` wählt die Optik des Bechers.
+
+**Tests mit Dashboard (T13, Schritt `dashboard` von T12).** `klex.protokoll.web.Dashboard` startet die Anwendung aus `klex.api.app` auf dem `Controller` des Prüfstands: am Gerät auf `api.host` und `api.port` (der Laptop öffnet `http://10.42.0.1:8000`), im Simulator auf einem freien Port von `127.0.0.1`. `Browser` ist ein Stellvertreter für ein offenes Dashboard: Er hört auf `/api/ws`, schickt die Lebenszeichen und hält fest, wann welche Statusmeldung eintrifft. Dafür startet der Prüfstand das Gerät mit eingeschalteter Überwachung der Lebenszeichen neu (`bench.restart(watched=True, sim_speed=5)`); ein simuliertes Gerät läuft in diesen Tests mit fünffacher Echtzeit statt in virtueller Zeit, weil es eine Verbindung, die einige Sekunden ausbleibt, nur in echter Zeit gibt. In allen anderen Tests ist die Überwachung aus: Das Programm ist kein Dashboard.
 
 Ein Test bekommt das Gerät im Leerlauf und muss es dort hinterlassen. Er darf die Steuerung mit anderen Einstellungen neu starten (`bench.restart(overrides)`), zum Beispiel T08 mit einem Grenzwert, den keine Mischung erfüllt. Der Grenzwert jedes Kriteriums wird aus den Einstellungen gelesen und mit seinem Namen in den Eintrag geschrieben.
 
@@ -1059,6 +1061,7 @@ Einstellungen (Gruppe `protokoll`, eigene Annahmen ausser den Anzahlen aus dem T
 | `reference_colours` | 5 | T07: Referenzfarben |
 | `unreachable_target` | (60, 100, −100) | T08: Farbe ausserhalb des erreichbaren Farbraums (L, a, b) |
 | `limit_test_delta_e` | 0.02 | T08: Grenzwert, den keine Mischung erfüllt |
+| `status_delay_s` | 1 s | T13, Q06: Frist, in der eine Zustandsänderung im Dashboard ankommt |
 | `full_runs` | 3 | T14: vollständige Abläufe |
 | `capture_additions` | 5 | T15: kumulative Zugaben |
 | `repeat_count` | 3 | T17: Wiederholungen je Rezept |

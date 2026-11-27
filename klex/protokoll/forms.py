@@ -136,7 +136,7 @@ FORMS: dict[str, Form] = {
                 "Leitungen gemäss Reinigungsverfahren mit sauberem Wasser spülen. Spülmenge "
                 "und Dauer notieren. Reinigungswasser getrennt auffangen.",
                 "Gerät erneut betreiben: T03 für einen Kanal und einen Mischdurchlauf "
-                "(`uv run python -m klex.protokoll T03` und `T07`).",
+                "(`.venv/bin/python -m klex.protokoll T03` und `T07`).",
             ),
             (
                 "Spülmenge je Kanal (ml)",
@@ -199,8 +199,8 @@ def all_forms_markdown() -> str:
     head = (
         "# Testformulare kleX: Tests ohne Softwareteil\n\n"
         "Leere Protokollformulare für T01, T10, T16, T18, T19 und T20 (Pflichtenheft "
-        "Kapitel 8). Erzeugt mit `uv run python -m klex.protokoll formulare`. Die Tests mit "
-        "Softwareteil führt `uv run python -m klex.protokoll <Test>` selbst durch und "
+        "Kapitel 8). Erzeugt mit `.venv/bin/python -m klex.protokoll formulare`. Die Tests mit "
+        "Softwareteil führt `.venv/bin/python -m klex.protokoll <Test>` selbst durch und "
         "protokolliert sie.\n\n"
     )
     return head + "".join(form.to_markdown() for form in FORMS.values())

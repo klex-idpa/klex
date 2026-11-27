@@ -1,4 +1,4 @@
-"""Image processing interface (F11, F12). Implementation: session S2."""
+"""Image processing interface (F11, F12). Implementation: ``klex.vision.pipeline``."""
 
 from __future__ import annotations
 

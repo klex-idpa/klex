@@ -476,7 +476,7 @@ def t06(bench: Bench, e: Entry) -> None:
     if in_use.name != comparison.chosen or not in_use.fitted:
         e.note(
             "Das Modell im Betrieb ist nicht die hier gewählte Variante: Modell neu erstellen "
-            "(Dashboard, oder `uv run python -m klex.color.training --nur-datenpunkte`)."
+            "(Dashboard, oder `.venv/bin/python -m klex.color.training --nur-datenpunkte`)."
         )
 
 
@@ -833,7 +833,7 @@ def _t12_camera(bench: Bench, e: Entry) -> None:
         e.check(f"{where}: Schritt durchgeführt", False)
         e.note(
             "Schritt Kamera: Das Flachbandkabel darf nur spannungsfrei gezogen werden. Gerät "
-            "ausschalten, Kamera abstecken, einschalten und `uv run python -m klex.protokoll "
+            "ausschalten, Kamera abstecken, einschalten und `.venv/bin/python -m klex.protokoll "
             "T12 --schritt kamera` starten."
         )
         return

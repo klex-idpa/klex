@@ -1,4 +1,4 @@
-"""The simulated device as a test bench for model and optimizer (session S3).
+"""The simulated device as a test bench for model and optimizer.
 
 Does by hand, without the control layer, what a mixing run consists of:
 collect data points cumulatively (F51), train the model, then mix target

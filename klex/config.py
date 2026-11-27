@@ -226,7 +226,7 @@ class SelftestSettings:
 
 @dataclass(frozen=True)
 class ControlSettings:
-    """Values of the control layer (session S4). None is from the Pflichtenheft."""
+    """Values of the control layer. None is from the Pflichtenheft."""
 
     # F63: without a sign of life from the dashboard for this long, a running
     # flow is stopped safely. 0 switches the monitoring off (tests, demo).
@@ -290,7 +290,7 @@ class ProtocolSettings:
 
 @dataclass(frozen=True)
 class ApiSettings:
-    """Values of the web server and dashboard (session S5). None is from the Pflichtenheft."""
+    """Values of the web server and dashboard. None is from the Pflichtenheft."""
 
     # F02: the Pi serves the dashboard on its own access point, so the server
     # listens on every interface.
@@ -314,7 +314,7 @@ class ApiSettings:
 class WiringSettings:
     """Bus addresses, pins and signal values of the real device (chapter 4.3).
 
-    Owned by S6. GPIO numbers are BCM numbers. Everything here is an
+    GPIO numbers are BCM numbers. Everything here is an
     assumption until the wiring plan is final; ``docs/installation.md`` lists
     what has to be confirmed at the device.
     """

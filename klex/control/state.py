@@ -1,6 +1,6 @@
 """Names shared by the control layer, the database and the dashboard.
 
-The state machine itself is the work of session S4.
+The state machine itself is ``klex.control.machine``.
 """
 
 from __future__ import annotations

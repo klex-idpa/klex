@@ -87,14 +87,12 @@ class Browser:
         self.arrivals: list[tuple[float, int]] = []
 
     def open(self) -> Browser:
-        self._closed = threading.Event()
-        self._socket = connect(self._url)
-        threading.Thread(target=self._listen, args=(self._socket,), daemon=True).start()
-        if self._interval is not None:
-            self._send_heartbeat(self._socket)
-            threading.Thread(
-                target=self._beat, args=(self._socket, self._closed), daemon=True
-            ).start()
+        closed = threading.Event()
+        ready = threading.Event()
+        self._closed = closed
+        threading.Thread(target=self._run, args=(closed, ready), daemon=True).start()
+        if not ready.wait(_START_TIMEOUT_S):
+            raise RuntimeError("no connection to the live status")
         return self
 
     def close(self) -> None:
@@ -107,13 +105,20 @@ class Browser:
             except Exception:
                 return
 
-    def _listen(self, socket) -> None:
+    def _run(self, closed: threading.Event, ready: threading.Event) -> None:
         try:
-            while True:
-                revision = json.loads(socket.recv()).get("status", {}).get("revision")
-                if revision is not None:
-                    self.arrivals.append((time.monotonic(), int(revision)))
+            with connect(self._url) as socket:
+                self._socket = socket
+                if self._interval is not None:
+                    self._send_heartbeat(socket)
+                    threading.Thread(target=self._beat, args=(socket, closed), daemon=True).start()
+                ready.set()
+                while not closed.is_set():
+                    revision = json.loads(socket.recv()).get("status", {}).get("revision")
+                    if revision is not None:
+                        self.arrivals.append((time.monotonic(), int(revision)))
         except Exception:
+            # A closed connection ends the stand-in the way it ends a browser tab.
             return
 
     @staticmethod

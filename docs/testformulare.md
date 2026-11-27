@@ -1,6 +1,6 @@
 # Testformulare kleX: Tests ohne Softwareteil
 
-Leere Protokollformulare für T01, T10, T16, T18, T19 und T20 (Pflichtenheft Kapitel 8). Erzeugt mit `uv run python -m klex.protokoll formulare`. Die Tests mit Softwareteil führt `uv run python -m klex.protokoll <Test>` selbst durch und protokolliert sie.
+Leere Protokollformulare für T01, T10, T16, T18, T19 und T20 (Pflichtenheft Kapitel 8). Erzeugt mit `.venv/bin/python -m klex.protokoll formulare`. Die Tests mit Softwareteil führt `.venv/bin/python -m klex.protokoll <Test>` selbst durch und protokolliert sie.
 
 ## T01 Verkabelung
 
@@ -128,7 +128,7 @@ Fotos: (von Hand einfügen)
 
 1. Einen Mischdurchlauf fahren.
 2. Leitungen gemäss Reinigungsverfahren mit sauberem Wasser spülen. Spülmenge und Dauer notieren. Reinigungswasser getrennt auffangen.
-3. Gerät erneut betreiben: T03 für einen Kanal und einen Mischdurchlauf (`uv run python -m klex.protokoll T03` und `T07`).
+3. Gerät erneut betreiben: T03 für einen Kanal und einen Mischdurchlauf (`.venv/bin/python -m klex.protokoll T03` und `T07`).
 
 ### Messwerte und Beobachtungen
 

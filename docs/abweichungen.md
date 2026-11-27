@@ -49,11 +49,16 @@ Stand: Alle Aussagen gelten für den Code im Repository. Geprüft ist bisher nur
 | Nr. | Pflichtenheft | Umsetzung | Grund |
 |---|---|---|---|
 | A24 | Python auf Raspberry Pi OS. | Entwickelt und geprüft mit Python 3.12 und 3.13. Auf dem Pi läuft **Python 3.13**, die Version des aktuellen Raspberry Pi OS (Debian 13). | picamera2 ist an die Python-Version des Systems gebunden und lässt sich nicht getrennt installieren. Die automatische Prüfung im Repository läuft deshalb mit beiden Versionen. |
-| A25 | Bibliotheken: picamera2, OpenCV, NumPy, SciPy, scikit-learn, colour-science, FastAPI, SQLite. | Zusätzlich smbus2 (I2C), gpiozero und lgpio (GPIO), spidev (SPI). | Ohne sie sind PCA9685, AS7341, Not-Aus, Rührer und Display auf dem Pi nicht ansprechbar. Vollständige Liste mit Lizenz im README, Abschnitt 11. |
+| A25 | Bibliotheken: picamera2, OpenCV, NumPy, SciPy, scikit-learn, colour-science, FastAPI, SQLite. | Zusätzlich smbus2 (I2C), gpiozero und lgpio (GPIO), spidev (SPI), uvicorn und websockets (Webserver und Live-Verbindung), im Dashboard React und die Schrift Instrument Sans. | Ohne die Treiberbibliotheken sind PCA9685, AS7341, Not-Aus, Rührer und Display auf dem Pi nicht ansprechbar. FastAPI braucht uvicorn, um zu laufen, und websockets für die Live-Statusverbindung. Vollständige Liste mit Lizenz im README, Abschnitt 11. |
 | A26 | Fünf Module (Kapitel 4.2). | Fünf Module und ein sechstes Paket `klex/protokoll` für das Testprotokoll. | Das Protokollprogramm gehört zu keinem der fünf und soll von ihnen getrennt bleiben. |
 | A27 | Sicherung «im Projektordner und im GitHub-Repository» (Q05). | Der Pi sichert täglich in ein lokales Archiv. Die Kopie in Projektordner und GitHub macht das Team von Hand. | Der Pi hat im Betrieb kein Internet (eigenes WLAN, F02). |
 | A28 | Start als Dienst (Q04); kein automatischer Wiederanlauf (F62). | Der Dienst startet die Software nach einem Absturz neu. Das ist kein Wiederanlauf eines Vorgangs: Die Software beginnt immer im Leerlauf mit allen Aktoren aus und schliesst einen unterbrochenen Vorgang als Störung ab. | Ein Gerät ohne Bildschirm muss nach einem Softwarefehler wieder erreichbar sein. |
 | A29 | Fünfter Kanal Wasser oder Weiss (Entscheid bei M3). | Die Software rechnet mit Wasser (Kanal 5, Name und Beschriftung in `channels`). | Für den Versuchsaufbau ist Wasser vorgesehen. Für Weiss ändern sich nur Beschriftung, Kalibrierung und Datenpunkte, kein Code. |
+| A35 | Dashboard mit vier Ansichten (Kapitel 4.2). | Vier Ansichten. Läuft die Software gegen den Simulator, zeigt das Dashboard zusätzlich ein **Simulator-Feld** (gestrichelt umrandet, «nicht Teil des Geräts»): Not-Aus, Becher, Fotobox, Sensor, Störungen von Hand auslösen. | Ohne Hardware muss jemand die Handgriffe machen, die am Gerät eine Person macht. Mit dem echten Gerät gibt es weder das Feld noch seine Adressen. |
+| A36 | Dashboard im Browser des Laptops (F02). | Das Dashboard ist eine eigene Anwendung in TypeScript (React). Die gebaute Fassung liegt im Repository und wird vom Pi ausgeliefert, samt Schrift. | Der Pi hat im Betrieb kein Internet; nichts darf von aussen geladen werden. |
+| A37 | Feste Adresse im eigenen WLAN (F02). | `http://10.42.0.1`, Port 80, vom Dienst gesetzt. Von Hand gestartet lauscht die Software auf Port 8000. | Eine Adresse ohne Portangabe ist am einfachsten einzutippen. Am Pi noch zu bestätigen. |
+| A38 | Beleuchtung der Fotobox (F01, F11). | Die Software schaltet und prüft die Beleuchtung nicht. Sie nimmt an, dass das Licht mit der Versorgung an ist und gleich bleibt. | Im Pflichtenheft ist kein Schaltausgang dafür vorgesehen. Ein ausgeschaltetes Licht zeigt sich nur als dunkles Bild, nicht als Störung; die Bedienungsanleitung verlangt die Kontrolle vor dem Erfassen. |
+| A39 | Rührer schaltbar (F33). | Schaltsignal an GPIO 17, ein mit HIGH. Das Relaismodul muss mit HIGH einschalten und einen Pull-down am Eingang haben. | Solange der Pi hochfährt, ist der Pin nicht gesetzt. Viele günstige Relaisplatinen schalten mit LOW ein; der Rührer würde dann beim Einschalten laufen (F06). |
 
 ### Tests (Kapitel 8)
 
@@ -63,7 +68,8 @@ Stand: Alle Aussagen gelten für den Code im Repository. Geprüft ist bisher nur
 | A31 | T03: fünfmal 20 ml dosieren. | Die Läufe gehen über den Ablauf der Pumpenkalibrierung, ohne zu speichern. | Die Flüssigkeit geht in den Messzylinder und darf nicht in den Becherinhalt gebucht werden. |
 | A32 | T08: «eine Zielfarbe vorgeben, bei der die Grenzen greifen». | Eine erreichbare Farbe wird mit einem Grenzwert von Delta E 0,02 gemischt, den keine Mischung erfüllt. | So greift mit Sicherheit eine Grenze, unabhängig von den Flüssigkeiten. Der Wert steht im Eintrag. |
 | A33 | T12: Kamera «während eines Vorgangs» abstecken. | Am Gerät wird mit abgesteckter Kamera **gestartet** und dann erfasst. Das Abstecken im Betrieb prüft nur der Simulator. | Das Flachbandkabel der Kamera darf nicht unter Spannung gezogen werden. |
-| A34 | T05, T09: Mischung mehrfach messen, vor und nach zusätzlichem Rühren. | Eigener Befehl «Becher erneut messen» in der Datenerfassung, der nichts dosiert und nichts speichert. | Sonst entstünden doppelte Datenpunkte desselben Bechers. |
+| A34 | T05, T09: Mischung mehrfach messen, vor und nach zusätzlichem Rühren. | Eigener Befehl «Nur messen» in der Datenerfassung, der nichts dosiert und nichts speichert. | Sonst entstünden doppelte Datenpunkte desselben Bechers. |
+| A40 | T13: Zustandsänderungen innerhalb einer Sekunde sichtbar. | Das Programm misst auf dem Gerät selbst, wie lange eine Statusmeldung von der Steuerung bis zu einem Anschluss des Dashboards braucht. Den Weg über das WLAN beurteilt die Person. Für T13 und den Schritt «Dashboard getrennt» von T12 liefert das Protokollprogramm das Dashboard selbst aus (Port 8000). | Die Zeit im Browser des Laptops kann ein Programm auf dem Pi nicht messen. Der Dienst muss angehalten sein, weil nur ein Programm die Hardware halten kann. |
 
 ## 2. Eigene Annahmen
 
@@ -90,6 +96,10 @@ Diese Werte stehen nicht im Pflichtenheft. Alle liegen in `klex/config.py` und l
 | `model.train_fraction` | 0,8 | Anteil der Datenpunkte für das Training (F20 nennt keine Zahl) |
 | `model.split_seed`, `min_data_points` | 0, 10 | Aufteilung und Mindestzahl der Datenpunkte |
 | `model.mlp_hidden_units`, `mlp_alpha` | 12, 0,01 | Grösse und Dämpfung des Netzes |
+| `api.host`, `api.port` | alle Schnittstellen, 8000 | wo der Webserver lauscht; der Dienst auf dem Pi setzt Port 80 (A37) |
+| `api.heartbeat_interval_s` | 1 s | Abstand der Lebenszeichen des Dashboards |
+| `api.csv_delimiter` | Strichpunkt | Trennzeichen der CSV-Exporte |
+| `api.sim_default_speed`, `max_page_size` | 8, 500 | Geschwindigkeit des Simulators vor dem Browser, längste Liste einer Antwort |
 | `control.heartbeat_timeout_s` | 5 s | längste Pause des Dashboards während eines Ablaufs (A17) |
 | `control.watchdog_interval_s`, `poll_interval_s`, `measure_time_estimate_s` | 0,2 s, 0,5 s, 1 s | Takt der Überwachung, Schätzung der Messdauer |
 | `control.data_capture_first_ml`, `data_capture_addition_ml` | 30 ml, 12 ml | Grösse zufälliger Zugaben in der Datenerfassung |
@@ -107,13 +117,16 @@ Im Code selbst stehen daneben einige feste Zahlen des Rechenverfahrens, die kein
 | Automatische Reinigung | nicht Teil des Produkts (Kapitel 5.5) |
 | Automatische Erkennung der Lage der Referenzkarte | A14 |
 | Automatische Kopie der Sicherung nach GitHub | A27 |
+| Schalten und Überwachen der Beleuchtung der Fotobox | A38 |
+| Herunterfahren des Pi aus dem Dashboard | nicht verlangt; Ausschalten siehe `docs/bedienung.md`, Abschnitt 11 |
 | Bedienung am Statusdisplay | F04 schliesst sie aus |
 
 ## 4. Gebaut, aber am echten Gerät noch nicht geprüft
 
 - **Alle echten Treiber** (`klex/hal/real`): Pumpen am PCA9685, Rührer, AS7341, Kamera, Display, Not-Aus. Sie sind nach Datenblatt geschrieben und gegen nachgebildete Busse und Pins getestet. Die Liste der Punkte, die am Gerät zu bestätigen sind, steht in `docs/installation.md`, Abschnitt 8.
-- **Installation und Betrieb**: `deploy/install.sh`, der Dienst, das WLAN des Geräts (`deploy/wlan-ap.sh`), die Datensicherung.
-- **Der Rührer.** Bauteil und Schaltung sind noch offen (vorgesehen: gekaufter Magnetrührer für 5 V, über ein Relais geschaltet). Rühr- und Beruhigungszeit sind Annahmen.
+- **Installation und Betrieb**: `deploy/install.sh`, der Dienst, das WLAN des Geräts (`deploy/wlan-ap.sh`), das Dashboard unter `http://10.42.0.1` auf Port 80, die Datensicherung.
+- **Das Dashboard über das WLAN**: Geprüft ist es im Browser am Entwicklungsrechner gegen den Simulator. Verzögerung und Lebenszeichen über das WLAN des Pi zeigt erst T13 am Gerät.
+- **Der Rührer.** Bauteil und Schaltung sind noch offen (vorgesehen: gekaufter Magnetrührer für 5 V mit Drehknopf, über ein Relaismodul geschaltet, A39). Zu bestätigen: dass er von selbst mit derselben Drehzahl wieder anläuft, wenn die 5 V zurückkommen. Rühr- und Beruhigungszeit sind Annahmen und werden aus den gemessenen Anlauf- und Auslaufzeiten gesetzt.
 - **Die Optik des Bechers.** Ob Wasser die gemessene Farbe aufhellt, zeigt erst die Datenerfassung am Gerät (A1). Die Software ist für beide Fälle im Simulator geprüft.
 - **Alle Grenzwerte und Zeiten.** Die Messwerte der Protokolleinträge aus dem Simulator (Streuungen, Delta E, Zeiten) sagen nichts über das echte Gerät. Sie zeigen nur, dass die Abläufe und die Auswertung stimmen.
 - **Die Form der Kamerakorrektur** (A9) und alle Arbeitswerte der Bildverarbeitung: im Simulator gewählt, am Gerät mit einem echten Bild der Karte zu wiederholen.
@@ -128,10 +141,10 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | ID | Prio | Stand | Bemerkung |
 |---|---|---|---|
 | F01 | Muss | nicht gebaut | Mechanik, kein Softwareteil (Formular T10) |
-| F02 | Muss | wartet | WLAN des Geräts als Skript (`deploy/wlan-ap.sh`), am Pi zu prüfen (T13) |
+| F02 | Muss | wartet | Dashboard gebaut und gegen den Simulator geprüft (T13); eigenes WLAN und feste Adresse als Skript (`deploy/wlan-ap.sh`), nur am Pi prüfbar (A37) |
 | F03 | Muss | Simulation | Zustandsautomat und Sperre vor den Aktoren; Auslegung A15 |
 | F04 | Muss | Simulation | Anzeige aus dem Status in Simulation getestet; Displaytreiber wartet auf das Gerät |
-| F05 | Muss | Simulation | Abbruch in jedem Ablauf, protokolliert (T02, A16) |
+| F05 | Muss | Simulation | Abbruch über das Dashboard in jedem Ablauf, protokolliert (T02, T13, A16) |
 | F06 | Muss | Simulation | Start im Leerlauf, kein Signal vor der Initialisierung (T02); Verhalten der Hardware beim Einschalten wartet auf das Gerät |
 
 ### Farberkennung
@@ -141,7 +154,7 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | F10 | Muss | wartet | feste Einstellungen und ihre Kontrolle gebaut; ob die Kamera sie hält, zeigt nur das Gerät |
 | F11 | Muss | Simulation | A9, A14 |
 | F12 | Muss | Simulation | A12 |
-| F13 | Muss | Simulation | Zielfarbe als CIELAB, Hex oder RGB |
+| F13 | Muss | Simulation | Eingabe im Dashboard als Hex, RGB oder CIELAB |
 | F14 | Soll | Simulation | T04; Wert am Gerät offen |
 
 ### Mischmodell und Rezeptberechnung
@@ -150,7 +163,7 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 |---|---|---|---|
 | F20 | Muss | Simulation | A1; Modell aus echten Datenpunkten wartet auf das Gerät |
 | F21 | Muss | Simulation | A6 |
-| F22 | Muss | Simulation | A4, T08 |
+| F22 | Muss | Simulation | A4, T08; Rezept und erwartete Abweichung stehen vor dem Start im Dashboard |
 | F23 | Muss | Simulation | |
 | F24 | Soll | Simulation | A2, A3, T06 |
 
@@ -174,7 +187,7 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | F42 | Muss | Simulation | CIEDE2000 aus colour-science |
 | F43 | Muss | Simulation | A5 |
 | F44 | Muss | Simulation | A7, A8, T08 |
-| F45 | Muss | Simulation | Speicherung jedes Durchgangs getestet |
+| F45 | Muss | Simulation | jeder Durchgang gespeichert; CSV-Export im Dashboard (T15) |
 | F46 | Soll | Simulation | T07 im Simulator erfüllt; Wert am Gerät offen |
 
 ### Betriebsarten
@@ -183,8 +196,8 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 |---|---|---|---|
 | F50 | Muss | Simulation | T14 |
 | F51 | Muss | Simulation | A22, T15 |
-| F52 | Soll | Simulation | A21, T15 |
-| F53 | Muss | Simulation | geführte Abläufe für Pumpen, Kamera, Sensor, mit Datum gespeichert |
+| F52 | Soll | Simulation | A21, T15; Zusammenfassung im Dashboard |
+| F53 | Muss | Simulation | geführte Abläufe für Pumpen, Kamera, Sensor im Dashboard, mit Datum gespeichert |
 
 ### Sicherheit und Störungen
 
@@ -209,5 +222,5 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | Q02 | Muss | Simulation | Softwareteil: feste Einstellungen, Kalibrierung mit Datum, Neukalibrierung jederzeit. Die unveränderte Lage ist Mechanik |
 | Q03 | Muss | wartet | kein eigener Code: Alle Tests lassen sich mit `klex.protokoll` nach dem Einbau wiederholen |
 | Q04 | Muss | wartet | Dienst und Installationsskript gebaut, am Pi zu prüfen |
-| Q05 | Muss | wartet | tägliche Sicherung gebaut, am Pi zu prüfen; A27 |
-| Q06 | Soll | Simulation | die Steuerung meldet jede Änderung sofort |
+| Q05 | Muss | wartet | tägliche Sicherung gebaut, am Pi zu prüfen; A27. Der Ordner des Testprotokolls ist noch nicht in der Sicherung |
+| Q06 | Soll | Simulation | T13: im Simulator wenige Millisekunden vom Melden der Steuerung bis zum Anschluss des Dashboards; über das WLAN des Pi offen |

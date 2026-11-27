@@ -46,10 +46,11 @@ Hinweise:
 
 - **Not-Aus.** Der Meldekontakt muss ein **Öffner** sein: im Normalzustand geschlossen nach GND, gedrückt offen. Nur so liest sich auch ein abgerissenes Kabel als «gedrückt». Der zweite Pol des Tasters trennt die 5 V von Pumpen und Rührplatte (F60).
 - **Rührer (noch zu bestätigen, das Bauteil ist noch nicht da).** Vorgesehen ist ein gekaufter Magnetrührer für 5 V (etwa 1 A) mit Drehknopf für die Drehzahl. Er wird aus der 5-V-Versorgung der Pumpen gespeist, **hinter** dem Not-Aus, und von einem Relaismodul geschaltet. Der Pi gibt nur das Schaltsignal mit 3,3 V: ein mit HIGH (`wiring.stirrer_active_high = true`, Standard). Am Eingang des Relaismoduls gehört ein Pull-down-Widerstand, damit der Rührer beim Einschalten des Pi aus bleibt. Vor dem Kauf oder Einbau prüfen:
-  - Schaltet das Relaismodul mit 3,3 V am Eingang sicher, und zieht es bei LOW ab (kein Modul, das mit LOW einschaltet)?
+  - Schaltet das Relaismodul mit 3,3 V am Eingang sicher **ein mit HIGH**, und fällt es bei LOW ab? Viele günstige Relaisplatinen schalten mit LOW ein. Die sind hier falsch: Solange der Pi hochfährt, ist der Pin noch nicht gesetzt, und der Rührer würde laufen.
   - Läuft der Rührer **von selbst mit derselben Drehzahl wieder an**, wenn die 5 V zurückkommen? Die Software schaltet ihn nur über die Versorgung ein und aus. Ein Rührer, der nach dem Einschalten einen Tastendruck braucht, ist nicht brauchbar.
   - Der Drehknopf wird einmal eingestellt und nach der Kalibrierung nicht mehr angefasst (`docs/kalibrierung.md`, Abschnitt 0).
 - **Kamera.** Der Pi 5 hat den schmalen 22-poligen Anschluss. Das Camera Module 3 braucht dafür das Kabel «Raspberry Pi 5 Camera Cable» (22 auf 15 Pole).
+- **Beleuchtung der Fotobox.** Die Software schaltet und prüft sie nicht. Sie muss mit der Versorgung des Geräts an sein und immer gleich hell bleiben: Die Kamerakalibrierung gilt nur für dieses Licht (Q02). Ein Licht, das aus ist, zeigt sich nur als dunkles Bild, nicht als Störung.
 - **Display.** Das genaue Modul ist noch nicht bekannt. Angenommen ist ein ST7789 mit 240 x 240 Bildpunkten.
 
 ## 3. Software installieren
@@ -157,7 +158,7 @@ Diese Tabelle ist die Übersicht. **Jeden Schritt einzeln, mit Mengen, erwartete
 | 4 | **Datenerfassung** (Ansicht Betriebsarten) | Datenpunkte für das Mischmodell (F51, F20) | Schritte 1 und 3 |
 | 5 | **Mischmodell** erstellen und prüfen | Rezepte berechnen (F20, T06) | genügend Datenpunkte |
 | 6 | **Selbsttest** | Gesamtprüfung (F52) | Schritte 1 bis 5 |
-| 7 | **Tests protokollieren** (`uv run python -m klex.protokoll`, Abschnitt «Testprotokoll» unten) | Einträge fürs Testprotokoll (Kapitel 8) | Schritte 1 bis 5 |
+| 7 | **Tests protokollieren** (`.venv/bin/python -m klex.protokoll`, Abschnitt «Testprotokoll» unten) | Einträge fürs Testprotokoll (Kapitel 8) | Schritte 1 bis 5 |
 
 Vor Schritt 1 lohnt sich ein Blick auf die Werte aus `sensortest.py` und `kameratest.py`: Sind Verstärkung, Belichtung und Fokus noch nicht passend, zuerst in `data/klex.toml` einstellen. Jede spätere Änderung daran macht die Kalibrierungen 2 und 3 ungültig. Dasselbe gilt für die Rühr- und Beruhigungszeit (`stirring.stir_time_s`, `settle_time_s`): aus den gemessenen Anlauf- und Auslaufzeiten des Rührers setzen, bevor Datenpunkte erfasst werden.
 
@@ -171,17 +172,23 @@ Das Protokollprogramm führt die Tests mit Softwareteil am Gerät durch und schr
 
 ```bash
 sudo systemctl stop klex
-uv run python -m klex.protokoll liste              # was es gibt
-uv run python -m klex.protokoll T03 --wer "Name"   # ein Test
-uv run python -m klex.protokoll alle --wer "Name"  # alle, etwa zwei Stunden
+.venv/bin/python -m klex.protokoll liste              # was es gibt
+.venv/bin/python -m klex.protokoll T03 --wer "Name"   # ein Test
+.venv/bin/python -m klex.protokoll alle --wer "Name"  # alle, etwa zwei Stunden
 sudo systemctl start klex
 ```
 
 Das Programm sagt bei jedem Schritt, was zu tun ist, und wartet. `Ctrl-C` bricht ab; Pumpen und Rührer werden dabei ausgeschaltet. Fehlt eine Kalibrierung, trägt es den Test als «nicht durchgeführt» ein. Die leeren Formulare für T01, T10, T16, T18, T19 und T20 stehen in `docs/testformulare.md`.
 
+Die Befehle beginnen am Pi mit `.venv/bin/python`, wie die Skripte in `tools/`. Nicht `uv run` verwenden: Der Pi hat im Betrieb kein Internet, und `uv run` würde die Python-Umgebung neu aufbauen wollen.
+
+Für T13 und den Schritt «dashboard» von T12 liefert das Protokollprogramm das Dashboard selbst aus, weil der Dienst angehalten ist: Adresse `http://10.42.0.1:8000` (Port 8000, nicht 80). Das Programm nennt die Adresse.
+
+Der Ordner `data/protokoll/` ist **nicht** Teil der täglichen Sicherung. Nach jeder Testsitzung auf den Laptop holen: `scp -r <Benutzer>@10.42.0.1:klex/data/protokoll ./`.
+
 ## Datensicherung (Q05)
 
-Der Pi sichert täglich (und zehn Minuten nach jedem Einschalten) Kalibrierungen, Modelle, Protokolle, Einstellungen und die Meldungen des Diensts in ein Archiv unter `~/klex-backup/`. Die letzten 30 Archive bleiben erhalten.
+Der Pi sichert täglich (und zehn Minuten nach jedem Einschalten) die Datenbank (Kalibrierungen, Datenpunkte, Vorgänge, Ereignisse), die Modelle, die Berichte unter `exports/`, die Einstellungen und die Meldungen des Diensts in ein Archiv unter `~/klex-backup/`. Die letzten 30 Archive bleiben erhalten.
 
 | Aufgabe | Befehl |
 |---|---|
@@ -269,5 +276,7 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 - [ ] `./deploy/install.sh` läuft auf dem frischen System durch; `raspi-config nonint do_i2c 0` und `do_spi 0` schalten die Busse ein.
 - [ ] Die Python-Umgebung mit Systempaketen funktioniert: picamera2 aus apt arbeitet mit dem numpy aus der Umgebung zusammen.
 - [ ] `./deploy/wlan-ap.sh`: Das WLAN `kleX` erscheint, der Laptop erhält eine Adresse, das Dashboard ist unter `http://10.42.0.1` (Port 80) erreichbar, auch nach einem Neustart (T13).
+- [ ] Der Dienst darf Port 80 öffnen. Sonst gilt als Ausweg `http://10.42.0.1:8000`: in `/etc/systemd/system/klex.service` die Zeile `Environment=KLEX_PORT=80` entfernen, `sudo systemctl daemon-reload`, `sudo systemctl restart klex`.
 - [ ] Der Dienst `klex` startet nach dem Einschalten von selbst (Q04).
+- [ ] Die Beleuchtung der Fotobox ist mit der Versorgung an und bleibt gleich hell.
 - [ ] Die Sicherung läuft: Nach zehn Minuten liegt ein Archiv in `~/klex-backup/`.

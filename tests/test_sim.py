@@ -27,7 +27,7 @@ def sensor_setup(hw, settings):
 
 
 def test_dose_stir_measure_and_colour_moves_as_expected(hw, settings, sensor_setup):
-    """The "done when" scenario of the S1 brief."""
+    """Dosed, stirred and measured by hand, the colour moves the way the recipe says."""
     calibrator, calibration = sensor_setup
     pumps = calibrate_pumps(hw)
 

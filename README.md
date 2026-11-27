@@ -33,9 +33,22 @@ uv run ruff check
 Ohne Hardware läuft alles gegen den Simulator:
 
 ```bash
-uv run python -m klex.control.demo            # Kalibrierung und ein Mischvorgang
+KLEX_HW=sim uv run python -m klex.api --demo  # Dashboard gegen den Simulator: http://localhost:8000
+uv run python -m klex.control.demo            # Kalibrierung und ein Mischvorgang auf der Konsole
 uv run python -m klex.control.demo "#7d6b3a"  # eigene Zielfarbe als Hex
 uv run python -m klex.protokoll alle          # alle Tests aus Kapitel 8 mit Softwareteil
+```
+
+`--demo` kalibriert das simulierte Gerät beim ersten Start, damit sofort gemischt werden kann. Im Simulator hat das Dashboard unten ein zusätzliches Feld «Simulator, nicht Teil des Geräts»: Dort geschieht, was am echten Gerät von Hand geschieht (Not-Aus drücken, Becher einsetzen, Gegenstand oder Karte in die Fotobox legen, eine Komponente ausfallen lassen).
+
+Auf dem Gerät startet der Dienst dieselbe Software mit `python -m klex.api`; das Dashboard liegt dort unter `http://10.42.0.1` (Port 80, vom Dienst gesetzt). Von Hand gestartet lauscht sie auf Port 8000. Adresse und Port: `--host`, `--port`, sonst `KLEX_HOST`, `KLEX_PORT`, sonst die Einstellungen `api.host` und `api.port`.
+
+Das Dashboard ist eine eigene kleine Anwendung unter `dashboard/` (React, TypeScript, Vite). Der Pi hat weder Node noch Internet, deshalb liegt die gebaute Fassung eingecheckt unter `klex/api/static/` und wird von dort ausgeliefert. Nach einer Änderung in `dashboard/`:
+
+```bash
+cd dashboard
+npm ci
+npm run build      # Typprüfung und Build nach klex/api/static, mit einchecken
 ```
 
 Die Installation auf dem Raspberry Pi beschreibt `docs/installation.md`. Dort kommen die Hardware-Bibliotheken aus den Systempaketen (`deploy/install.sh`), nicht aus `uv sync`.
@@ -50,10 +63,11 @@ Ein Python-Paket `klex` mit den fünf Modulen aus Kapitel 4.2 des Pflichtenhefts
 | `klex/vision` | Bildverarbeitung: feste Aufnahmeeinstellungen, Kamerakalibrierung, dominante Farben, Wiederholbarkeit | `capture.py`, `calibration.py`, `dominant.py`, `repeatability.py` |
 | `klex/color` | Farbmathematik, Delta E 2000, Referenzkarte, Sensorkalibrierung, Mischmodell, Training, Optimierer | `lab.py`, `spectral.py`, `absorption.py`, `neural.py`, `training.py`, `recipe.py` |
 | `klex/control` | Zustandsautomat, alle Abläufe, Sicherheitslogik, Status | `machine.py`, `core.py`, `mixing.py`, `modes.py`, `calibration.py`, `controller.py` |
-| `klex/api` | Datenbank, Webserver und Dashboard | `db.py` |
+| `klex/api` | Datenbank, Webserver, CSV-Export, ausgeliefertes Dashboard | `db.py`, `app.py`, `commands.py`, `live.py`, `export.py`, `server.py`, `sim.py`, `static/` |
+| `dashboard/` | Quelle des Dashboards (kein Python) | `src/views/`, `src/parts/`, `src/live.tsx` |
 | `klex/protokoll` | Testprotokoll: führt die Tests aus Kapitel 8 durch und schreibt die Einträge | `checks.py`, `forms.py`, `__main__.py` |
 
-Dazu `klex/config.py` (alle Einstellungen), `tools/` (Inbetriebnahme jeder Komponente am Gerät) und `deploy/` (Installation, Dienst, WLAN, Datensicherung).
+`dashboard/` ist kein Python-Paket und gehört zum Modul `api`. Dazu `klex/config.py` (alle Einstellungen), `tools/` (Inbetriebnahme jeder Komponente am Gerät) und `deploy/` (Installation, Dienst, WLAN, Datensicherung).
 
 **Abhängigkeiten.** `api` benutzt `control`, `control` benutzt `color`, `vision` und `hal`. Die Datenbank (`klex/api/db.py`) wird auch von `control` benutzt, das Training in `color` bekommt sie als Argument. Die Schnittstellen der Hardware (`klex/hal/interfaces.py`) hängen von keinem anderen Modul ab.
 
@@ -92,7 +106,7 @@ stir_time_s = 15
 
 Ein unbekannter Name in der Datei ist ein Fehler beim Start, damit ein Tippfehler nicht unbemerkt den Standardwert stehen lässt. `KLEX_DATA_DIR` legt den Datenordner fest (Standard `data/`): Datenbank `klex.sqlite3`, Modelle unter `models/`, Berichte unter `exports/`, Testprotokoll unter `protokoll/`, Herstellerwerte der Referenzkarte in `referenzkarte.json`.
 
-Gruppen: `channels`, `mixing`, `dosing`, `stirring`, `sensor`, `camera`, `vision`, `model`, `selftest`, `control`, `protokoll`, `wiring`, `paths`.
+Gruppen: `channels`, `mixing`, `dosing`, `stirring`, `sensor`, `camera`, `vision`, `model`, `selftest`, `control`, `api`, `protokoll`, `wiring`, `paths`.
 
 ## 3. Zustandsautomat
 
@@ -308,7 +322,22 @@ Das Dashboard spricht nie mit der Hardware. Es benutzt genau zwei Dinge der Steu
 - **Befehle.** Eine Methode je Schaltfläche, zum Beispiel `set_target`, `capture`, `select_colour`, `start_mix`, `abort`, `acknowledge`, `start_data_capture`, `add_data_point`, `confirm_cup_change`, `start_selftest`, `retrain_model`, die Schritte der drei Kalibrierungen und `save_calibration`. Ein Befehl, der im Moment nicht erlaubt ist, wird mit einem deutschen Text für den Benutzer abgelehnt.
 - **Status.** Eine unveränderliche Momentaufnahme mit allem, was das Dashboard zeigt: Zustand, Betriebsart, erlaubte Befehle, worauf das Gerät wartet, Zielfarbe, Kandidaten, Rezept mit erwarteter Abweichung, Becherinhalt, Durchgänge mit Delta E, Grund für Fertig oder Abbruch, Störung, Not-Aus, Datum jeder Kalibrierung, Angaben zum Modell. Bei **jeder** Änderung wird der ganze Status sofort an alle Abonnenten gemeldet (Q06), mit einer laufenden Nummer, damit eine verspätete Meldung verworfen werden kann.
 
-Das Dashboard sendet regelmässig ein Lebenszeichen (`heartbeat`). Bleibt es während eines Ablaufs aus, ist das eine Störung (Abschnitt 7).
+Der Webserver (`klex/api/app.py`, FastAPI) enthält keine Gerätelogik. Er reicht diese beiden Dinge über das Netz weiter, liest die Datenbank und liefert die Dateien des Dashboards aus:
+
+| Adresse | Inhalt |
+|---|---|
+| `POST /api/commands/<name>` | ein Befehl der Steuerung, Argumente als JSON. 200: angenommen. 409 mit deutschem Text: von der Steuerung abgelehnt, es ging nichts an die Hardware. 422: Argumente ungültig |
+| `WebSocket /api/ws` | Live-Status: sofort und bei jeder Änderung der ganze Status als JSON (Q06). In der Gegenrichtung schickt der Browser jede Sekunde ein Lebenszeichen |
+| `GET /api/status`, `/api/info` | der Status einmalig; was sich im Betrieb nicht ändert (Kanäle, Grenzwerte, Referenzkarte, Texte) |
+| `GET /api/runs`, `/api/runs/<id>`, `/api/events`, `/api/data-points`, `/api/calibrations`, `/api/model` | Protokoll, Datenpunkte, Kalibrierungen mit Datum und Güte, Modell mit dem Vergleich der Varianten |
+| `GET /api/export/runs.csv`, `data-points.csv`, `events.csv` | CSV-Export (F45): eine Zeile je Durchgang, je Datenpunkt, je Ereignis. UTF-8, Trennzeichen Strichpunkt, Dezimalpunkt, deutsche Spaltentitel |
+| alles andere | das Dashboard (`klex/api/static/`) |
+
+Das Dashboard hat vier Ansichten: Mischen, Betriebsarten, Kalibrierung, Protokoll. Es entscheidet nie selbst, was erlaubt ist: Eine Schaltfläche ist genau dann aktiv, wenn der Status den Befehl nennt und die Verbindung steht. Not-Aus, Abbruch, Störung und Verbindungsverlust stehen in jeder Ansicht zuoberst. Alle Dateien, auch die Schrift, kommen vom Gerät; es gibt keine Anfrage ins Internet (F02).
+
+Jedes Lebenszeichen eines offenen Dashboards geht an die Steuerung (`heartbeat`). Sind alle Dashboards geschlossen oder getrennt, bleibt es aus, und ein arbeitender Ablauf hält nach 5 Sekunden sicher an (Abschnitt 7). Mehrere Browser dürfen gleichzeitig offen sein; die Steuerung führt nie zwei Befehle gleichzeitig aus.
+
+Nur mit dem simulierten Gerät gibt es zusätzlich die Adressen `/api/sim/...` und das Simulator-Feld im Dashboard. Mit einem echten Gerät existieren sie nicht. Die vollständige Beschreibung steht in `docs/schnittstellen.md`, Abschnitt 13.
 
 Das Statusdisplay am Gerät führt die Steuerung selbst aus demselben Status nach: Zustand, Durchgang (zum Beispiel 3/6), letztes Delta E, bei Fertig und Abbruch der Grund (F04).
 
@@ -320,11 +349,11 @@ Das Statusdisplay am Gerät führt die Steuerung selbst aus demselben Status nac
 |---|---|
 | `uv run python -m klex.protokoll liste` | alle Tests und Formulare |
 | `uv run python -m klex.protokoll T03 --wer "Name"` | ein Test |
-| `uv run python -m klex.protokoll alle` | T02 bis T09, T11, T12, T14, T15, T17 |
-| `uv run python -m klex.protokoll T12 --schritt kamera` | nur ein Schritt von T12 |
+| `uv run python -m klex.protokoll alle` | T02 bis T09, T11 bis T15, T17 |
+| `uv run python -m klex.protokoll T12 --schritt kamera` | nur ein Schritt von T12 (`sensor`, `kamera`, `dashboard`) |
 | `uv run python -m klex.protokoll T01` | leeres Formular (T01, T10, T16, T18, T19, T20) |
 
-Die Tests benutzen nur die Befehle der Steuerung, wie das Dashboard. Wo ein Mensch etwas tun oder ablesen muss (Becher wechseln, Messzylinder ablesen, Not-Aus drücken, Sensor abstecken), fragt das Programm am Gerät auf Deutsch und wartet. Im Simulator spielt der Simulator die Person, und ein frisches simuliertes Gerät wird zuerst kalibriert und trainiert. Auf dem Pi muss der Dienst vorher angehalten sein (`sudo systemctl stop klex`).
+Die Tests benutzen nur die Befehle der Steuerung, wie das Dashboard. Wo ein Mensch etwas tun oder ablesen muss (Becher wechseln, Messzylinder ablesen, Not-Aus drücken, Sensor abstecken), fragt das Programm am Gerät auf Deutsch und wartet. Im Simulator spielt der Simulator die Person, und ein frisches simuliertes Gerät wird zuerst kalibriert und trainiert. Für T13 und den Schritt `dashboard` von T12 startet das Programm den Webserver des Produkts selbst und misst an einem eigenen Anschluss, wann jede Statusmeldung eintrifft. Auf dem Pi muss der Dienst vorher angehalten sein (`sudo systemctl stop klex`), und die Befehle beginnen dort mit `.venv/bin/python -m klex.protokoll`.
 
 ## 11. Verwendete Bibliotheken (Quellenverzeichnis, Fremdleistung)
 
@@ -339,7 +368,9 @@ Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die 
 | scikit-learn | 1.9.1 | BSD-3-Clause | `MLPRegressor` (neuronales Netz), k-means (dominante Farben) |
 | colour-science | 0.4.7 | BSD-3-Clause | Farbraumumrechnungen, CIEDE2000, Nennwerte des ColorChecker |
 | OpenCV (`opencv-python-headless`) | 5.1.0.95 | Apache-2.0 | Bild verkleinern und glätten, Text auf dem Statusdisplay zeichnen |
-| FastAPI | 0.165.0 | MIT | Webserver des Dashboards |
+| FastAPI | 0.165.0 | MIT | Webserver des Dashboards (bringt Starlette und Pydantic mit, BSD-3-Clause und MIT) |
+| uvicorn | 0.54.0 | BSD-3-Clause | führt den Webserver aus |
+| websockets | 17.4 | BSD-3-Clause | Live-Verbindung zum Dashboard |
 | SQLite (Modul `sqlite3` von Python) | mit Python | Public Domain (SQLite), PSF-Lizenz (Python) | Datenbank |
 
 **Laufzeit, nur auf dem Raspberry Pi (`pyproject.toml`, Extra `hw`, und apt)**
@@ -352,6 +383,13 @@ Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die 
 | lgpio | 0.2.2 | Unlicense (gemeinfrei) | GPIO-Zugriff auf dem Pi 5, von gpiozero benutzt |
 | spidev | 3.6 | MIT | SPI: Statusdisplay |
 
+**Dashboard im Browser (`dashboard/package.json`; im Build unter `klex/api/static` enthalten)**
+
+| Bibliothek | Version | Lizenz | Wofür |
+|---|---|---|---|
+| React, React DOM | 19.3.1 | MIT | Oberfläche des Dashboards |
+| Instrument Sans (über `@fontsource-variable/instrument-sans`) | 5.3.0 | SIL Open Font License 1.1 | Schrift des Dashboards, liegt im Build |
+
 **Entwicklung**
 
 | Werkzeug | Version | Lizenz | Wofür |
@@ -360,7 +398,10 @@ Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die 
 | uv | | MIT oder Apache-2.0 | Python-Umgebung und Abhängigkeiten |
 | pytest | 9.2.0 | MIT | Tests |
 | ruff | 0.17.6 | MIT | Prüfung und Formatierung des Codes |
+| httpx | 0.29.0 | BSD-3-Clause | Tests des Webservers |
+| Vite, `@vitejs/plugin-react` | 8.4.0, 6.3.0 | MIT | Build des Dashboards |
+| TypeScript | 7.0.2 | Apache-2.0 | Typprüfung des Dashboards |
 
-Das Pflichtenheft nennt picamera2, OpenCV, NumPy, SciPy, scikit-learn, colour-science, FastAPI und SQLite. Dazu gekommen sind die Treiberbibliotheken smbus2, gpiozero, lgpio und spidev, ohne die I2C, GPIO und SPI auf dem Pi nicht ansprechbar sind.
+Das Pflichtenheft nennt picamera2, OpenCV, NumPy, SciPy, scikit-learn, colour-science, FastAPI und SQLite. Dazu gekommen sind die Treiberbibliotheken smbus2, gpiozero, lgpio und spidev, ohne die I2C, GPIO und SPI auf dem Pi nicht ansprechbar sind, uvicorn und websockets, ohne die FastAPI weder läuft noch eine Live-Verbindung anbietet, und für das Dashboard React mit der Schrift Instrument Sans.
 
 Für die Treiber wurden die Datenblätter und Anleitungen der Hersteller benutzt: NXP PCA9685 (Rev. 4), ams AS7341 (DS000504), DFRobot-Wiki zur DFR0523, Sitronix ST7789 und das Handbuch «The Picamera2 Library» von Raspberry Pi. Die Stellen stehen als Kommentar im jeweiligen Treiber.
