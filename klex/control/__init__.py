@@ -1,4 +1,4 @@
-"""State machine and flows: the part that runs the device (session S4)."""
+"""State machine and flows: the part that runs the device."""
 
 from klex.control.controller import Controller
 from klex.control.core import CommandError, StatusListener

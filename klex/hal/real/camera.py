@@ -1,6 +1,6 @@
 """Camera Module 3 with picamera2, everything fixed (F10).
 
-What is set comes from ``klex.vision.capture`` (session S2): the controls,
+What is set comes from ``klex.vision.capture``: the controls,
 the stream format and the check of the metadata. This driver adds what only
 the real camera needs.
 

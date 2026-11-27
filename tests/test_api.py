@@ -1,4 +1,4 @@
-"""Web server (session S5): every endpoint, refused commands, live status, export."""
+"""Web server: every endpoint, refused commands, live status, export."""
 
 from __future__ import annotations
 

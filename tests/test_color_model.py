@@ -80,7 +80,7 @@ def test_sensor_calibration_works_with_few_patches_and_checks_its_input(settings
 
 @pytest.mark.parametrize("optics", OPTICS_MODES)
 def test_model_from_fifty_cumulative_points_predicts_fresh_mixes(optics):
-    # F20, T06 and the done criterion of S3: about 50 points, collected
+    # F20 and T06: about 50 points, collected
     # cumulatively as in F51, then mixes the model has never seen.
     run = trained(optics)
     assert len(run.points) == 50

@@ -1,6 +1,6 @@
 """The observable status of the controller and the names of its commands.
 
-A ``Status`` is an immutable snapshot. The dashboard (session S5) renders it
+A ``Status`` is an immutable snapshot. The dashboard renders it
 and enables its buttons from ``allowed_commands``. ``to_dict()`` gives plain
 JSON data.
 """

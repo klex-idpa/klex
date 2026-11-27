@@ -1,6 +1,7 @@
-"""The seams for S3: each interface has a working stand-in behind it.
+"""The factory functions of ``klex.color``: model, optimizer and sensor
 
-The vision seam is filled by S2 and tested in ``test_vision_*.py``.
+calibrator as the control layer gets them, checked against the interface
+contract. The vision factory is tested in ``test_vision_*.py``.
 """
 
 from __future__ import annotations

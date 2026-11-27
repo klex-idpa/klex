@@ -1,8 +1,8 @@
 """Shared helpers of the control tests: a calibrated simulated device with a
 
 controller on top, and an optimizer whose answers the test dictates. The
-scripted optimizer keeps these tests independent of the mixing model, so they
-hold for the placeholder and for the real one alike.
+scripted optimizer keeps these tests independent of the mixing model: they
+test the flows, not the quality of a recipe.
 """
 
 from __future__ import annotations

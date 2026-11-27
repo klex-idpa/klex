@@ -1,7 +1,7 @@
 """Shortcuts for working with the simulated device in tests and demos.
 
-These are not the flows of the product (those belong to the control layer,
-session S4). They do by hand what a user does on the real device: weigh what
+These are not the flows of the product (those are in ``klex.control``).
+They do by hand what a user does on the real device: weigh what
 a pump delivered, hold reference patches under the sensor, lay the card into
 the photo box.
 """

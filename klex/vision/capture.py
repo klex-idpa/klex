@@ -1,7 +1,7 @@
 """Fixed capture settings of the camera (F10).
 
 The values are data in ``Settings.camera``. This module turns them into the
-exact controls the real driver (session S6) has to apply, and checks what the
+exact controls the real driver has to apply, and checks what the
 camera reports back. It imports no camera library: the control names are the
 ones picamera2 and libcamera use, written as plain strings.
 """

@@ -80,7 +80,7 @@ def test_full_run_ends_in_fertig_for_a_reachable_target(rigs):
 
 
 def test_run_with_the_real_model_and_optimizer(rigs):
-    # The factories behind the seams (placeholders until S2 and S3 are merged).
+    # No scripted optimizer here: model and optimizer come from the factories.
     rig = rigs.make(factories=True)
     c = rig.controller
     c.set_target(Lab.from_hex("#f1c40f"), "hex")

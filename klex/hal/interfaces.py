@@ -2,7 +2,7 @@
 
 Everything above ``klex.hal`` talks to the device only through the Protocols
 in this file. Each one has a simulated implementation in ``klex.hal.sim`` and
-a real one in ``klex.hal.real`` (session S6).
+a real one in ``klex.hal.real``.
 
 Units: volumes in ml, times in seconds, sensor values in raw counts.
 Channels are addressed by index 0 to 4 in the order of
