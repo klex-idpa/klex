@@ -55,7 +55,21 @@ def _calibration_summary(record: CalibrationRecord) -> dict[str, Any]:
         keys = ("flow_ml_per_s", "afterflow_ml")
     else:
         keys = ("method", "n_patches", "residual_delta_e", "card")
-    return {key: data[key] for key in keys if key in data}
+    summary = {key: data[key] for key in keys if key in data}
+    if record.kind is CalibrationKind.CAMERA:
+        # Both ways give the same kind of calibration; only the note of the
+        # stored record tells which one it was. No note, no claim.
+        note = record.note.lower()
+        if "single patches" in note:
+            summary["way"] = "patches"
+        elif "card frame" in note:
+            summary["way"] = "card"
+    return summary
+
+
+def _stated(card: Any, name: str) -> str | None:
+    value = getattr(card, name, None)
+    return None if value is None or value == "" else str(value)
 
 
 def _pump_channel_dates(history: list[CalibrationRecord], channels: int) -> list[str | None]:
@@ -151,6 +165,10 @@ def create_app(controller: Controller) -> FastAPI:
             "heartbeat_interval_s": api.heartbeat_interval_s,
             "card": {
                 "name": controller.card.name,
+                # For which illuminant and observer the reference states its
+                # values, if the reference says so. None: not stated.
+                "illuminant": _stated(controller.card, "illuminant"),
+                "observer": _stated(controller.card, "observer"),
                 "rows": controller.card.rows,
                 "columns": controller.card.columns,
                 "patches": [

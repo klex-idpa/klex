@@ -55,11 +55,29 @@ def seed_demo_calibrations(settings: Settings, db: Database, config) -> bool:
         db.save_calibration(CalibrationKind.PUMP, pumps.to_dict(), note=note)
         sensor = calibrate_sensor(twin, create_sensor_calibrator(settings), card)
         db.save_calibration(CalibrationKind.SENSOR, sensor.to_dict(), note=note)
-        camera = calibrate_camera(twin, create_vision(settings), card)
-        db.save_calibration(CalibrationKind.CAMERA, camera.to_dict(), note=note)
+        vision = create_vision(settings)
+        if settings.control.camera_calibration_default == "card":
+            camera, way = calibrate_camera(twin, vision, card), "card frame"
+        else:
+            camera, way = _calibrate_camera_from_patches(twin, vision, card), "single patches"
+        db.save_calibration(CalibrationKind.CAMERA, camera.to_dict(), note=f"{way}, {note}")
     finally:
         twin.close()
     return True
+
+
+def _calibrate_camera_from_patches(twin, vision, card):
+    """The way of the colour fan: flat frame of the empty box, then strip by strip."""
+    from klex.api.sim import PATCH_COVERAGE
+    from klex.hal.sim import ObjectScene
+
+    calibrator = vision.start_patch_calibration(card.name)
+    twin.world.scene = ObjectScene()
+    calibrator.set_flat(twin.camera.capture())
+    for patch in card.patches:
+        twin.world.scene = ObjectScene(((patch.lab, 1.0),), coverage=PATCH_COVERAGE)
+        calibrator.add_patch(twin.camera.capture(), patch.name, patch.lab)
+    return calibrator.finish().calibration
 
 
 def build_controller(settings: Settings, demo: bool = False) -> Controller:
