@@ -12,6 +12,7 @@ from klex.control.calibration import CalibrationMixin
 from klex.control.sessions import (
     CameraCalibrationSession,
     DataCaptureSession,
+    PatchCalibrationSession,
     PumpCalibrationSession,
     SelftestSession,
     SensorCalibrationSession,
@@ -52,6 +53,7 @@ class Controller(CalibrationMixin):
                     _C.SET_TARGET,
                     _C.START_PUMP_CALIBRATION,
                     _C.START_CAMERA_CALIBRATION,
+                    _C.START_PATCH_CALIBRATION,
                     _C.START_SENSOR_CALIBRATION,
                     _C.RETRAIN_MODEL,
                 }
@@ -92,6 +94,16 @@ class Controller(CalibrationMixin):
             allowed |= {_C.END_SESSION, _C.CAPTURE_CAMERA_CALIBRATION}
             if session.result is not None:
                 allowed.add(_C.SAVE_CALIBRATION)
+        elif isinstance(session, PatchCalibrationSession):
+            allowed |= {_C.END_SESSION, _C.CAPTURE_FLAT_FRAME}
+            if session.flat == "pending":
+                allowed.add(_C.SKIP_FLAT_FRAME)
+            else:
+                allowed.add(_C.CAPTURE_PATCH)
+                if session.calibrator.samples:
+                    allowed.add(_C.REMOVE_PATCH)
+                if session.calibrator.can_finish:
+                    allowed.add(_C.FINISH_PATCH_CALIBRATION)
         elif isinstance(session, SensorCalibrationSession):
             allowed.add(_C.END_SESSION)
             info = self._calibration_info()

@@ -112,6 +112,14 @@ class MeasureSensorStep(_Args):
     patch: StrictInt | None = None
 
 
+class CapturePatch(_Args):
+    patch: StrictInt | None = None
+
+
+class RemovePatch(_Args):
+    patch: StrictInt
+
+
 @dataclass(frozen=True)
 class CommandSpec:
     args: type[_Args]
@@ -153,6 +161,12 @@ COMMANDS: dict[str, CommandSpec] = {
     ),
     "start_camera_calibration": _plain("start_camera_calibration"),
     "capture_camera_calibration": _plain("capture_camera_calibration"),
+    "start_patch_calibration": _plain("start_patch_calibration"),
+    "capture_flat_frame": _plain("capture_flat_frame"),
+    "skip_flat_frame": _plain("skip_flat_frame"),
+    "capture_patch": CommandSpec(CapturePatch, lambda c, a: c.capture_patch(a.patch)),
+    "remove_patch": CommandSpec(RemovePatch, lambda c, a: c.remove_patch(a.patch)),
+    "finish_patch_calibration": _plain("finish_patch_calibration"),
     "start_sensor_calibration": _plain("start_sensor_calibration"),
     "measure_sensor_step": CommandSpec(
         MeasureSensorStep, lambda c, a: c.measure_sensor_step(a.patch)

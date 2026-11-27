@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -54,6 +55,14 @@ class CameraCalibrationSession:
 
 
 @dataclass
+class PatchCalibrationSession:
+    calibrator: Any  # klex.vision PatchCalibrator
+    flat: str = "pending"  # "pending", "done" or "skipped"
+    report: Any = None  # CalibrationReport of the last finish, None once patches changed
+    saved: bool = False
+
+
+@dataclass
 class SensorCalibrationSession:
     dark: SensorReading | None = None
     white: SensorReading | None = None
@@ -65,5 +74,6 @@ Session = (
     | SelftestSession
     | PumpCalibrationSession
     | CameraCalibrationSession
+    | PatchCalibrationSession
     | SensorCalibrationSession
 )

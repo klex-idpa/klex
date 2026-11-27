@@ -67,6 +67,12 @@ COMMAND_TEXT: dict[str, str] = {
     "enter_pump_amount": "Gemessene Menge eingeben",
     "start_camera_calibration": "Kamerakalibrierung starten",
     "capture_camera_calibration": "Referenzkarte aufnehmen",
+    "start_patch_calibration": "Kamerakalibrierung mit Einzelfeldern starten",
+    "capture_flat_frame": "Weissbild aufnehmen",
+    "skip_flat_frame": "Weissbild überspringen",
+    "capture_patch": "Farbfeld aufnehmen",
+    "remove_patch": "Farbfeld entfernen",
+    "finish_patch_calibration": "Kalibrierung abschliessen",
     "start_sensor_calibration": "Sensorkalibrierung starten",
     "measure_sensor_step": "Kalibrierschritt messen",
     "save_calibration": "Kalibrierung speichern",
@@ -79,22 +85,62 @@ CALIBRATION_TEXT: dict[str, str] = {"pump": "Pumpen", "camera": "Kamera", "senso
 MODEL_TEXT: dict[str, str] = {"absorption": "Absorptionsmodell", "neural-net": "neuronales Netz"}
 
 CARD_NOT_USABLE = "Die Referenzkarte ist nicht auswertbar"
+PATCH_NOT_USABLE = "Das Farbfeld ist nicht auswertbar"
+FLAT_NOT_USABLE = "Das Weissbild ist nicht brauchbar"
+FIT_NOT_POSSIBLE = "Die Kalibrierung lässt sich nicht berechnen"
 
-# The image processing explains a failed card in English, for the log. These
-# are the reasons it knows, by a fragment of that text. A text that matches
-# none of them gets no reason in front of the user rather than an English one.
-_CARD_REASONS: tuple[tuple[str, str], ...] = (
-    (
-        "not one flat colour",
-        "{patch} ist nicht einfarbig, die Karte liegt nicht am vorgesehenen Ort",
-    ),
-    ("covers only", "{patch} ist im Bild zu klein"),
-    ("usable patches", "zu wenige Farbfelder sind brauchbar, das Bild ist wohl überbelichtet"),
-    (
-        "mean residual",
-        "die Farben passen nicht zur Referenzkarte (falsche oder verdrehte Karte, leere Fotobox)",
-    ),
-    ("expected a uint8", "das Kamerabild hat ein unerwartetes Format"),
+# German reason for every ``CalibrationError.reason`` of the image processing,
+# once for each thing the user was doing: a grid card in one frame, a single
+# patch, the flat frame of the empty box, the final fit over single patches.
+# ``{patch}`` is "Farbfeld 3" when the error names a patch.
+_CALIBRATION_REASONS: dict[str, dict[str, str]] = {
+    "card": {
+        "not_flat": "{patch} ist nicht einfarbig, die Karte liegt nicht am vorgesehenen Ort",
+        "too_small": "{patch} ist im Bild zu klein",
+        "too_few_patches": (
+            "zu wenige Farbfelder sind brauchbar (überbelichtet oder farblich zu ähnlich)"
+        ),
+        "residual_too_high": (
+            "die Farben passen nicht zur Referenzkarte "
+            "(falsche oder verdrehte Karte, leere Fotobox)"
+        ),
+        "bad_frame": "das Kamerabild hat ein unerwartetes Format",
+    },
+    "patch": {
+        "not_flat": "es ist im Bild nicht einfarbig und bedeckt den Messort nicht ganz",
+        "too_small": "der Messort ist im Bild zu klein",
+        "bad_frame": "das Kamerabild hat ein unerwartetes Format",
+    },
+    "flat": {
+        "not_flat": "die Fotobox ist nicht leer oder ungleichmässig beleuchtet",
+        "too_small": "das Bild ist zu klein",
+        "bad_frame": "das Bild ist überbelichtet oder hat ein unerwartetes Format",
+    },
+    "fit": {
+        "too_few_patches": (
+            "zu wenige brauchbare Farbfelder, oder ihre Farben liegen zu nah beieinander"
+        ),
+        "residual_too_high": (
+            "die Aufnahmen passen nicht zu den Sollwerten "
+            "(falsches Farbfeld aufgelegt oder falsche Sollwerte)"
+        ),
+    },
+}
+_CALIBRATION_SUBJECT = {
+    "card": CARD_NOT_USABLE,
+    "patch": PATCH_NOT_USABLE,
+    "flat": FLAT_NOT_USABLE,
+    "fit": FIT_NOT_POSSIBLE,
+}
+
+# Only for callers that have nothing but the English text of the image
+# processing: the reason found by a fragment of that text.
+_REASON_FRAGMENTS: tuple[tuple[str, str], ...] = (
+    ("not one flat colour", "not_flat"),
+    ("covers only", "too_small"),
+    ("usable patches", "too_few_patches"),
+    ("mean residual", "residual_too_high"),
+    ("expected a uint8", "bad_frame"),
 )
 
 
@@ -102,14 +148,31 @@ def command_refused(command: str, state: str) -> str:
     return f"«{COMMAND_TEXT.get(command, 'Dieser Befehl')}» ist im Zustand {state} nicht möglich."
 
 
-def card_problem(technical: str) -> str:
+def calibration_problem(error: object, subject: str = "card") -> str:
+    """German sentence for a camera calibration step that failed.
+
+    ``error`` is the exception of the image processing. Its ``reason`` and
+    ``patch`` attributes decide the wording. ``subject`` says what the user was
+    doing: ``card``, ``patch``, ``flat`` or ``fit``. An error without a known
+    reason gets the plain sentence, never the English text.
+    """
+    reason = getattr(error, "reason", None)
+    number = getattr(error, "patch", None)
+    if reason is None:
+        technical = str(error)
+        reason = next((r for fragment, r in _REASON_FRAGMENTS if fragment in technical), None)
+        found = re.search(r"patch (\d+)", technical)
+        number = int(found.group(1)) if found else None
+    patch = f"Farbfeld {number}" if number else "Ein Farbfeld"
+    sentence = _CALIBRATION_REASONS[subject].get(reason)
+    if sentence is None:
+        return f"{_CALIBRATION_SUBJECT[subject]}."
+    return f"{_CALIBRATION_SUBJECT[subject]}: {sentence.format(patch=patch)}."
+
+
+def card_problem(error: object) -> str:
     """German sentence for a reference card that could not be evaluated."""
-    number = re.search(r"patch (\d+)", technical)
-    patch = f"Farbfeld {number.group(1)}" if number else "Ein Farbfeld"
-    for fragment, reason in _CARD_REASONS:
-        if fragment in technical:
-            return f"{CARD_NOT_USABLE}: {reason.format(patch=patch)}."
-    return f"{CARD_NOT_USABLE}."
+    return calibration_problem(error, "card")
 
 
 def too_few_points(needed: int, present: int) -> str:

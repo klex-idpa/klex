@@ -15,11 +15,12 @@ from klex.control.core import CommandError
 from klex.control.modes import ModesMixin
 from klex.control.sessions import (
     CameraCalibrationSession,
+    PatchCalibrationSession,
     PumpCalibrationSession,
     SensorCalibrationSession,
 )
 from klex.control.state import State
-from klex.control.status import CalibrationInfo, Command, Mode, Prompt
+from klex.control.status import CalibrationInfo, Command, Mode, PatchState, Prompt
 from klex.hal.interfaces import Component, HardwareFault
 from klex.hal.pump_calibration import PumpCalibration
 
@@ -122,12 +123,170 @@ class CalibrationMixin(ModesMixin):
             # A misplaced or wrong card: say why and let the user try again.
             # The user reads German; the technical text goes to the log.
             result = None
-            message = texts.card_problem(str(exc))
+            message = texts.card_problem(exc)
             self._log_event(EventKind.INFO, message, details={"error": str(exc)})
         with self._lock:
             session.result = result
             self._message = message
             self._machine.to(State.IDLE)
+
+    # Camera from single patches -----------------------------------------------
+
+    def start_patch_calibration(self) -> None:
+        """Open the camera calibration from single patches (F11, F53).
+
+        For a reference without a grid, such as a colour fan: every patch of
+        the reference list is laid at the patch place and captured on its own.
+        """
+        with self._command(Command.START_PATCH_CALIBRATION):
+            self._clear_run()
+            self._session = PatchCalibrationSession(
+                calibrator=self.vision.start_patch_calibration(self.card.name)
+            )
+            self._mode = Mode.CALIBRATE_CAMERA_PATCHES
+            self._prompt = Prompt.FLAT_FRAME
+
+    def capture_flat_frame(self) -> None:
+        """Capture the empty photo box. It gives the falloff towards the frame edge.
+
+        Recommended as the first step, possible at any time before finishing.
+        """
+        with self._command(Command.CAPTURE_FLAT_FRAME):
+            session = self._patch_session()
+            self._launch(lambda: self._job_flat_frame(session))
+
+    def skip_flat_frame(self) -> None:
+        """Go on without a flat frame. Colours are then right at the patch place only."""
+        with self._command(Command.SKIP_FLAT_FRAME):
+            session = self._patch_session()
+            session.flat = "skipped"
+            self._prompt = self._patch_prompt(session)
+
+    def capture_patch(self, patch: int | None = None) -> None:
+        """Capture the patch that lies at the patch place.
+
+        Without ``patch`` it is taken as the next patch of the reference list
+        not captured yet. ``patch`` (index in the list, from 0) picks one out
+        of order or captures one again.
+        """
+        with self._command(Command.CAPTURE_PATCH):
+            session = self._patch_session()
+            index = self._next_open_patch(session) if patch is None else patch
+            if index is None:
+                raise CommandError("Alle Farbfelder sind aufgenommen.")
+            if not isinstance(index, int) or not 0 <= index < len(self.card.patches):
+                raise CommandError("Dieses Farbfeld gibt es nicht.")
+            self._launch(lambda: self._job_patch(session, index))
+
+    def remove_patch(self, patch: int) -> None:
+        """Take a captured patch out again, for example a wrong strip of the fan."""
+        with self._command(Command.REMOVE_PATCH):
+            session = self._patch_session()
+            if not isinstance(patch, int) or not 0 <= patch < len(self.card.patches):
+                raise CommandError("Dieses Farbfeld gibt es nicht.")
+            name = self.card.patches[patch].name
+            if name not in {sample.name for sample in session.calibrator.samples}:
+                raise CommandError("Dieses Farbfeld ist nicht aufgenommen.")
+            session.calibrator.remove_patch(name)
+            session.report, session.saved = None, False
+            self._prompt = self._patch_prompt(session)
+
+    def finish_patch_calibration(self) -> None:
+        """Compute the calibration from the captured patches, store it and use it.
+
+        The flow stays open afterwards and shows the residual of every patch.
+        Patches may still be repeated and the calibration finished again;
+        ``end_session`` leaves.
+        """
+        with self._command(Command.FINISH_PATCH_CALIBRATION):
+            session = self._patch_session()
+            self._launch(lambda: self._job_finish_patches(session))
+
+    def _patch_session(self) -> PatchCalibrationSession:
+        session = self._session
+        assert isinstance(session, PatchCalibrationSession)
+        return session
+
+    def _next_open_patch(self, session: PatchCalibrationSession) -> int | None:
+        captured = {sample.name for sample in session.calibrator.samples}
+        return next(
+            (i for i, patch in enumerate(self.card.patches) if patch.name not in captured), None
+        )
+
+    def _patch_prompt(self, session: PatchCalibrationSession) -> Prompt | None:
+        if session.flat == "pending":
+            return Prompt.FLAT_FRAME
+        return None if self._next_open_patch(session) is None else Prompt.PLACE_PATCH
+
+    def _calibration_step_failed(self, exc: ValueError, subject: str) -> str:
+        """A step the user can repeat: German reason to the user, the rest to the log."""
+        message = texts.calibration_problem(exc, subject)
+        self._log_event(EventKind.INFO, message, details={"error": str(exc)})
+        return message
+
+    def _job_flat_frame(self, session: PatchCalibrationSession) -> None:
+        self._set_state(State.CAPTURE)
+        frame = self._capture_frame()
+        message = None
+        try:
+            session.calibrator.set_flat(frame)
+        except ValueError as exc:
+            message = self._calibration_step_failed(exc, "flat")
+        with self._lock:
+            if message is None:
+                session.flat = "done"
+                session.report, session.saved = None, False
+            self._message = message
+            self._prompt = self._patch_prompt(session)
+            self._machine.to(State.IDLE)
+
+    def _job_patch(self, session: PatchCalibrationSession, index: int) -> None:
+        patch = self.card.patches[index]
+        self._set_state(State.CAPTURE)
+        frame = self._capture_frame()
+        message = None
+        try:
+            sample = session.calibrator.add_patch(frame, patch.name, patch.lab)
+        except ValueError as exc:
+            message = self._calibration_step_failed(exc, "patch")
+        else:
+            if sample.saturated:
+                message = (
+                    f"Das Farbfeld «{patch.name}» ist überbelichtet und zählt nicht. "
+                    "Es bleibt in der Liste und kann wiederholt oder entfernt werden."
+                )
+        with self._lock:
+            session.report, session.saved = None, False
+            self._message = message
+            self._prompt = self._patch_prompt(session)
+            self._machine.to(State.IDLE)
+
+    def _job_finish_patches(self, session: PatchCalibrationSession) -> None:
+        message = None
+        try:
+            report = session.calibrator.finish()
+        except ValueError as exc:
+            report = None
+            message = self._calibration_step_failed(exc, "fit")
+        if report is not None:
+            at = self.hw.clock.wall()
+            usable = sum(1 for p in report.patches if p.delta_e is not None)
+            self.db.save_calibration(
+                CalibrationKind.CAMERA,
+                report.calibration.to_dict(),
+                at=at,
+                note=f"{usable} single patches, flat frame {session.flat}",
+            )
+            stored = self.db.latest_calibration(CalibrationKind.CAMERA).created_at
+            self._activate(CalibrationKind.CAMERA, report.calibration, stored)
+            message = (
+                f"Kamerakalibrierung gespeichert: {usable} Farbfelder, "
+                f"mittleres Delta E {report.mean_delta_e:.1f}"
+            )
+        with self._lock:
+            session.report = report
+            session.saved = report is not None
+            self._message = message
 
     # Sensor -------------------------------------------------------------------
 
@@ -244,6 +403,8 @@ class CalibrationMixin(ModesMixin):
                 residual_delta_e=None if result is None else result.residual_delta_e,
                 patches_total=len(self.card.patches),
             )
+        if isinstance(session, PatchCalibrationSession):
+            return self._patch_calibration_info(session)
         if isinstance(session, SensorCalibrationSession):
             step, index = self._sensor_step(session)
             patch = None if index is None else self.card.patches[index]
@@ -262,3 +423,36 @@ class CalibrationMixin(ModesMixin):
                 patches_total=len(self.card.patches),
             )
         return None
+
+    def _patch_calibration_info(self, session: PatchCalibrationSession) -> CalibrationInfo:
+        calibrator = session.calibrator
+        samples = {sample.name: sample for sample in calibrator.samples}
+        report = session.report
+        residuals = {} if report is None else {p.name: p.delta_e for p in report.patches}
+        patches = []
+        for index, patch in enumerate(self.card.patches):
+            sample = samples.get(patch.name)
+            state = "open" if sample is None else "saturated" if sample.saturated else "ok"
+            patches.append(
+                PatchState(index, patch.name, patch.lab, state, residuals.get(patch.name))
+            )
+        following = self._next_open_patch(session)
+        upcoming = None if following is None else self.card.patches[following]
+        known = [value for value in residuals.values() if value is not None]
+        return CalibrationInfo(
+            kind="camera_patches",
+            can_save=False,  # finishing stores the result, there is no separate save
+            next_patch=following,
+            next_patch_name=None if upcoming is None else upcoming.name,
+            next_patch_lab=None if upcoming is None else upcoming.lab,
+            patches_measured=tuple(p.index for p in patches if p.state != "open"),
+            patches_total=len(patches),
+            residual_delta_e=None if report is None else report.mean_delta_e,
+            flat=session.flat,
+            usable=calibrator.usable,
+            needed=calibrator.needed,
+            can_finish=bool(calibrator.can_finish),
+            patches=tuple(patches),
+            max_delta_e=max(known) if known else None,
+            saved=session.saved,
+        )

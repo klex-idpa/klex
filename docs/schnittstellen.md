@@ -854,13 +854,61 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 | `start_pump_calibration(channel)` | Leerlauf | Modus `calibrate_pump` für einen Kanal |
 | `run_pump_calibration(seconds=None)` | kein Lauf ohne eingegebene Menge offen | Pumpe läuft feste Zeit. Ohne Angabe abwechselnd `dosing.calibration_run_s` und `dosing.calibration_short_run_s`: Erst zwei verschiedene Laufzeiten trennen Fördermenge und Nachlauf. |
 | `enter_pump_amount(measured_ml)` | nach einem Lauf | gemessene Menge; Fördermenge und Nachlauf werden aus allen Läufen neu berechnet |
-| `start_camera_calibration()` | Leerlauf | Modus `calibrate_camera` |
+| `start_camera_calibration()` | Leerlauf | Modus `calibrate_camera` (ein Bild einer Karte mit Raster; für Einzelfelder siehe unten) |
 | `capture_camera_calibration()` | Modus `calibrate_camera` | Referenzkarte aufnehmen, Korrektur berechnen. Karte nicht auswertbar: `status.message` nennt den Grund, erneuter Versuch möglich, keine Störung. |
 | `start_sensor_calibration()` | Leerlauf | Modus `calibrate_sensor` |
 | `measure_sensor_step(patch=None)` | Modus `calibrate_sensor` | misst den anstehenden Schritt: Dunkelwert (LED aus), Weisswert, dann Feld um Feld der Karte. `patch` wählt ein Feld ausser der Reihe oder misst es neu. |
 | `save_calibration()` | Ergebnis vorhanden (`status.calibration.can_save`) | speichert mit Datum, die Kalibrierung gilt ab sofort, zurück in Leerlauf |
 
 `status.calibration` (`CalibrationInfo`): `kind` (`pump`, `camera`, `sensor`), `can_save`; Pumpe: `channel`, `runs` (Paare Sekunden und ml), `pending_run_s`, `suggested_run_s`, `flow_ml_per_s`, `afterflow_ml`; Sensor: `next_step` (`dark`, `white`, `patch`), `next_patch`, `next_patch_name`, `next_patch_lab`, `patches_measured`, `patches_total`; Kamera: `residual_delta_e`. Die Sensorkalibrierung braucht Dunkelwert, Weisswert und mindestens drei Felder. Eine gespeicherte Kalibrierung, die die aktuelle Umsetzung nicht lesen kann (anderes `method`), wird beim Start nicht übernommen und im Ereignisprotokoll vermerkt: Der Benutzer kalibriert neu.
+
+**Kamerakalibrierung aus Einzelfeldern (F11, F53)**
+
+Für eine Referenz ohne Raster, zum Beispiel einen Farbfächer: Jedes Feld der Referenzliste wird einzeln in der Fotobox an den Messort gelegt und aufgenommen (Abschnitt 8, «Kalibrierung aus Einzelfeldern»). Der Ablauf steht neben der Kalibrierung mit einem Kartenbild (`start_camera_calibration`); beide bleiben als Befehle verfügbar, und beide ergeben dieselbe Art Kamerakalibrierung. Modus `calibrate_camera_patches`, `status.calibration.kind == "camera_patches"`.
+
+| Befehl | Argumente | erlaubt | Wirkung |
+|---|---|---|---|
+| `start_patch_calibration()` | keine | Leerlauf | Modus `calibrate_camera_patches`, `prompt = "flat_frame"` |
+| `capture_flat_frame()` | keine | im Ablauf jederzeit | Weissbild der leeren Fotobox aufnehmen (liefert den Randabfall). Empfohlen als erster Schritt, später wiederholbar. Danach `flat = "done"`. |
+| `skip_flat_frame()` | keine | solange `flat == "pending"` | ohne Weissbild weiter, `flat = "skipped"` |
+| `capture_patch(patch=None)` | `patch`: Index in der Referenzliste ab 0, oder nichts | nach dem Schritt Weissbild | Das aufgelegte Farbfeld aufnehmen. Ohne `patch` gilt es als das nächste noch offene Feld (`next_patch`). Mit `patch` ein Feld ausser der Reihe oder ein schon aufgenommenes noch einmal (ersetzt es). |
+| `remove_patch(patch)` | `patch`: Index ab 0, Pflicht | mindestens ein Feld aufgenommen | ein aufgenommenes Feld wieder entfernen |
+| `finish_patch_calibration()` | keine | `status.calibration.can_finish` | Kalibrierung berechnen, **mit Datum speichern und sofort verwenden**. Der Ablauf bleibt offen und zeigt die Restabweichung pro Feld; Felder lassen sich danach noch wiederholen und der Abschluss erneut auslösen. |
+| `end_session()` | keine | im Ablauf jederzeit | Ablauf verlassen, zurück in Leerlauf. Vor dem Abschluss wird nichts gespeichert. |
+
+`save_calibration` gibt es in diesem Ablauf nicht (`can_save` ist immer `False`): Der Abschluss speichert selbst.
+
+Felder von `status.calibration` in diesem Ablauf:
+
+| Feld | Bedeutung |
+|---|---|
+| `flat` | `"pending"` (noch zu entscheiden), `"done"` (Weissbild liegt vor) oder `"skipped"` |
+| `usable`, `needed` | brauchbare Felder bisher und Mindestzahl (7): für die Anzeige «5 von 7» |
+| `can_finish` | genug brauchbare Felder für den Abschluss |
+| `patches` | alle Felder der Referenzliste (`PatchState`): `index`, `name`, `lab` (Sollwert), `state` (`"open"` noch nicht aufgenommen, `"ok"`, `"saturated"` aufgenommen, aber überbelichtet und nicht mitgerechnet), `delta_e` (Restabweichung nach dem Abschluss, sonst `None`) |
+| `next_patch`, `next_patch_name`, `next_patch_lab` | das nächste offene Feld, das der Benutzer auflegen soll; `None`, wenn alle aufgenommen sind |
+| `patches_measured`, `patches_total` | Indizes der aufgenommenen Felder (auch überbelichtete) und Länge der Liste |
+| `residual_delta_e`, `max_delta_e` | mittlere und grösste Restabweichung nach dem Abschluss, sonst `None` |
+| `saved` | der letzte Abschluss ist gespeichert und in Betrieb. Wird wieder `False`, sobald ein Feld oder das Weissbild geändert wird. |
+
+Aufforderungen: `flat_frame` (Fotobox leeren und Weissbild aufnehmen oder überspringen), `place_patch` (Farbfeld `next_patch_name` an den Messort legen und aufnehmen), `None` wenn alle Felder aufgenommen sind.
+
+Meldungen in `status.message`, alle deutsch, keine ist eine Störung, jeder Schritt lässt sich wiederholen:
+
+| Anlass | Beginn der Meldung |
+|---|---|
+| Weissbild unbrauchbar | `Das Weissbild ist nicht brauchbar: ...` (Box nicht leer oder ungleichmässig beleuchtet, überbelichtet) |
+| Farbfeld nicht auswertbar, nichts aufgenommen | `Das Farbfeld ist nicht auswertbar: ...` (bedeckt den Messort nicht, Messort zu klein) |
+| Farbfeld überbelichtet, aufgenommen als `saturated` | `Das Farbfeld «Name» ist überbelichtet und zählt nicht. ...` |
+| Abschluss nicht möglich | `Die Kalibrierung lässt sich nicht berechnen: ...` (zu wenige brauchbare Felder oder Farben zu ähnlich; Aufnahmen passen nicht zu den Sollwerten) |
+| Abschluss gelungen | `Kamerakalibrierung gespeichert: <n> Farbfelder, mittleres Delta E <x>` |
+
+Die Gründe kommen aus `CalibrationError.reason` und `.patch` der Bildverarbeitung (`klex.control.texts.calibration_problem`), auch bei der Kalibrierung mit Karte («Die Referenzkarte ist nicht auswertbar: Farbfeld 3 ...»). Der englische Fehlertext steht im Ereignisprotokoll.
+
+**Welche Kamerakalibrierung das Dashboard zuerst anbietet:** `status.camera_calibration_default`, `"patches"` (Standard) oder `"card"`, aus der Einstellung `control.camera_calibration_default`. Die andere bleibt erreichbar.
+
+**Kamera und Sensor bleiben zwei getrennte Abläufe**, auch wenn beide dieselbe Referenzliste abarbeiten. Die Kamera sieht das Feld in der Fotobox, der Sensor an der Messposition über dem Becher: Ein Feld liegt nie an beiden Orten zugleich. Ein gemeinsamer Durchgang hiesse, jedes Feld zweimal umzulegen und zwei Abläufe mit eigenen Fehlern und eigenem Abschluss zu verschränken. Getrennt arbeitet der Benutzer den Fächer zweimal durch, jedes Mal an einem Ort; die Reihenfolge der Felder ist in beiden Abläufen dieselbe.
+
 
 ### Status
 
@@ -870,11 +918,11 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 |---|---|
 | `revision` | wächst mit jeder Meldung; eine ältere Meldung als die zuletzt gezeigte wird verworfen |
 | `state` | `State`, deutscher Name als Wert |
-| `mode` | `Mode`: `none`, `mix`, `data_capture`, `selftest`, `calibrate_pump`, `calibrate_camera`, `calibrate_sensor` |
+| `mode` | `Mode`: `none`, `mix`, `data_capture`, `selftest`, `calibrate_pump`, `calibrate_camera`, `calibrate_camera_patches`, `calibrate_sensor` |
 | `busy` | ein Ablauf arbeitet gerade |
 | `stopping` | ein Halt ist angefordert und wird abgeschlossen |
 | `allowed_commands` | Tupel der jetzt erlaubten Befehle. Daraus schaltet das Dashboard seine Schaltflächen (Kapitel 4.2). `status.allows("start_mix")` fragt einen ab. |
-| `prompt` | worauf das Gerät wartet (`Prompt`): `cup_change`, `measuring_cup`, `enter_amount`, `place_card`, `sensor_dark`, `sensor_white`, `sensor_patch`. Deutscher Text: `klex.control.PROMPT_TEXT`. |
+| `prompt` | worauf das Gerät wartet (`Prompt`): `cup_change`, `measuring_cup`, `enter_amount`, `place_card`, `flat_frame`, `place_patch`, `sensor_dark`, `sensor_white`, `sensor_patch`. Deutscher Text: `klex.control.PROMPT_TEXT`. |
 | `message` | deutscher Hinweis zum letzten Befehl (nicht erreichbar, Fotobox leer, Karte nicht auswertbar, Modell neu erstellt oder nicht), sonst `None`. Immer deutsch: Technische englische Fehlertexte der Bildverarbeitung und des Trainings stehen nur im Ereignisprotokoll (`details["error"]`). |
 | `round`, `max_rounds` | Durchgang n von max im Mischvorgang |
 | `target`, `target_source` | Zielfarbe und Herkunft (`camera`, `hex`, `card:<Feld>`, ...) |
@@ -892,6 +940,7 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 | `calibrated` | Datum der gültigen Kalibrierung je Art (`pump`, `camera`, `sensor`), `None` wenn keine vorliegt |
 | `data_capture`, `selftest`, `calibration` | Angaben zum offenen Ablauf, sonst `None` |
 | `model` | `ModelInfo` des Modells in Betrieb: `name`, `fitted`, `training`, `trained_at`, `comparison` |
+| `camera_calibration_default` | welche Kamerakalibrierung das Dashboard zuerst anbietet: `patches` oder `card` |
 
 ### Meldungen (Q06)
 
@@ -938,6 +987,7 @@ Gruppe `control` (keine Werte aus dem Pflichtenheft):
 | `control.measure_time_estimate_s` | 1 s | angenommene Dauer einer Messung bei der Prüfung gegen die Gesamtzeit (F44) |
 | `control.data_capture_first_ml` | 30 ml | erste zufällige Mischung in einem leeren Becher (F51) |
 | `control.data_capture_addition_ml` | 12 ml | jede weitere zufällige Zugabe (F51) |
+| `control.camera_calibration_default` | `patches` | Kamerakalibrierung, die das Dashboard zuerst anbietet: `patches` (Einzelfelder) oder `card` (Kartenbild). Ein anderer Wert ist ein Konfigurationsfehler. |
 | `dosing.calibration_short_run_s` | 5 s | kurzer Lauf der Pumpenkalibrierung (F53) |
 
 ## 13. Webserver und Dashboard (`klex.api`)

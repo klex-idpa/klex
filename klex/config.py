@@ -260,6 +260,14 @@ class ControlSettings:
     # random addition. A cup change is asked for once the next one no longer fits.
     data_capture_first_ml: float = 30.0
     data_capture_addition_ml: float = 12.0
+    # F11, F53: which of the two guided camera calibrations the dashboard
+    # offers first. "patches": single patches of a colour fan, one frame each.
+    # "card": one frame of a grid card. Both stay available as commands.
+    camera_calibration_default: str = "patches"
+
+    def __post_init__(self) -> None:
+        if self.camera_calibration_default not in ("patches", "card"):
+            raise ConfigError("control.camera_calibration_default must be 'patches' or 'card'")
 
 
 @dataclass(frozen=True)

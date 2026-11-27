@@ -11,6 +11,7 @@ from controlkit import FAR_TARGET, RECIPE, Rigs, ScriptedOptimizer
 from klex.api.db import CalibrationKind, Database, EventKind, RunMode
 from klex.color import Lab, default_card, total_ml
 from klex.color.training import collection_plan
+from klex.config import ConfigError, Settings
 from klex.control import (
     END_REASON_TEXT,
     PROMPT_TEXT,
@@ -22,9 +23,10 @@ from klex.control import (
     State,
 )
 from klex.control.demo import main as demo_main
-from klex.control.texts import COMMAND_TEXT, card_problem, model_fitted
+from klex.control.texts import COMMAND_TEXT, calibration_problem, card_problem, model_fitted
 from klex.hal import PumpCalibration
 from klex.hal.sim import CardScene, ObjectScene
+from klex.vision.calibration import REASONS, CalibrationError
 
 
 @pytest.fixture
@@ -450,6 +452,186 @@ def test_camera_calibration_with_retry_after_a_bad_frame(rigs):
     status = c.status()
     assert status.calibrated.camera is not None and status.allows(Command.CAPTURE)
     assert rig.db.latest_calibration(CalibrationKind.CAMERA) is not None
+
+
+def lay_patch(rig, lab, coverage=0.3) -> None:
+    """Lay one strip of the colour fan at the patch place in the photo box."""
+    rig.hw.world.scene = ObjectScene(((lab, 1.0),), coverage=coverage)
+
+
+def test_camera_calibration_from_single_patches(rigs):
+    # F11, F53: a colour fan, one frame per patch.
+    rig = rigs.make(calibrated=False)
+    c, world = rig.controller, rig.hw.world
+    card = default_card()
+    idle = c.status()
+    assert idle.camera_calibration_default == "patches"
+    assert idle.allows(Command.START_PATCH_CALIBRATION) and not idle.allows(Command.CAPTURE)
+
+    c.start_patch_calibration()
+    status = c.status()
+    info = status.calibration
+    assert status.mode is Mode.CALIBRATE_CAMERA_PATCHES and status.prompt is Prompt.FLAT_FRAME
+    assert info.kind == "camera_patches" and info.flat == "pending"
+    assert (info.usable, info.needed, info.can_finish) == (0, 7, False)
+    assert [p.state for p in info.patches] == ["open"] * 24 and info.patches_total == 24
+    assert set(status.allowed_commands) == {
+        Command.END_SESSION,
+        Command.CAPTURE_FLAT_FRAME,
+        Command.SKIP_FLAT_FRAME,
+    }
+
+    # A flat frame with something in the box: German reason, try again.
+    lay_patch(rig, card.patches[0].lab)
+    c.capture_flat_frame()
+    status = rig.wait()
+    assert status.message.startswith("Das Weissbild ist nicht brauchbar: ")
+    assert_german(status.message)
+    assert status.calibration.flat == "pending" and status.state is State.IDLE
+
+    world.scene = ObjectScene()
+    c.capture_flat_frame()
+    status = rig.wait()
+    assert status.message is None and status.calibration.flat == "done"
+    assert status.prompt is Prompt.PLACE_PATCH
+    assert status.calibration.next_patch == 0
+    assert status.calibration.next_patch_name == card.patches[0].name
+    assert State.CAPTURE in rig.states
+
+    # A strip that does not cover the patch place: refused, nothing taken.
+    lay_patch(rig, card.patches[0].lab, coverage=0.02)
+    c.capture_patch()
+    status = rig.wait()
+    assert status.message.startswith("Das Farbfeld ist nicht auswertbar: ")
+    assert_german(status.message)
+    assert status.calibration.patches_measured == () and status.calibration.next_patch == 0
+
+    for index in range(6):
+        assert c.status().calibration.next_patch == index
+        lay_patch(rig, card.patches[index].lab)
+        c.capture_patch()
+        status = rig.wait()
+        assert status.message is None
+        assert status.calibration.usable == index + 1
+    assert not status.calibration.can_finish  # six of seven
+    assert not status.allows(Command.FINISH_PATCH_CALIBRATION)
+    with pytest.raises(CommandError):
+        c.finish_patch_calibration()
+
+    # Out of order, a wrong strip taken out again, one repeated.
+    lay_patch(rig, card.patches[20].lab)
+    c.capture_patch(20)
+    status = rig.wait()
+    assert status.calibration.patches_measured == (0, 1, 2, 3, 4, 5, 20)
+    assert status.calibration.can_finish and status.calibration.next_patch == 6
+    c.remove_patch(20)
+    status = c.status()
+    assert status.calibration.patches[20].state == "open" and not status.calibration.can_finish
+    for bad in (20, 99):
+        with pytest.raises(CommandError):
+            c.remove_patch(bad)
+    lay_patch(rig, card.patches[3].lab)
+    c.capture_patch(3)
+    assert rig.wait().calibration.usable == 6
+
+    for index in range(6, 24):
+        lay_patch(rig, card.patches[index].lab)
+        c.capture_patch()
+        status = rig.wait()
+    assert status.prompt is None and status.calibration.next_patch is None
+    with pytest.raises(CommandError):
+        c.capture_patch()  # all captured; a number would repeat one
+    assert rig.db.latest_calibration(CalibrationKind.CAMERA) is None  # nothing stored yet
+
+    c.finish_patch_calibration()
+    status = rig.wait(60.0)
+    info = status.calibration
+    assert status.state is State.IDLE and status.mode is Mode.CALIBRATE_CAMERA_PATCHES
+    assert info.saved and status.message.startswith("Kamerakalibrierung gespeichert: ")
+    assert info.residual_delta_e < 3.0 and info.max_delta_e >= info.residual_delta_e
+    usable = [p for p in info.patches if p.state == "ok"]
+    assert len(usable) == info.usable >= 20
+    assert all(p.delta_e is not None for p in usable)
+    assert all(p.delta_e is None for p in info.patches if p.state == "saturated")
+    json.dumps(status.to_dict())
+
+    # Stored with its date and in use at once.
+    record = rig.db.latest_calibration(CalibrationKind.CAMERA)
+    assert record.created_at == status.calibrated.camera
+    assert record.data["card"] == card.name and record.data["n_patches"] == info.usable
+    assert record.data["residual_delta_e"] == pytest.approx(info.residual_delta_e)
+
+    c.end_session()
+    status = c.status()
+    assert status.mode is Mode.NONE and status.allows(Command.CAPTURE)
+    colours = (Lab.from_hex("#c0392b"), Lab.from_hex("#2980b9"))
+    world.scene = ObjectScene(tuple(zip(colours, (2.0, 1.0), strict=True)), 0.6)
+    c.capture()
+    found = rig.wait().candidates
+    for colour in colours:
+        assert min(candidate.lab.delta_e(colour) for candidate in found) < 4.0
+
+
+def test_patch_calibration_without_flat_frame_and_with_too_similar_patches(rigs):
+    rig = rigs.make(calibrated=False)
+    c = rig.controller
+    c.start_patch_calibration()
+    with pytest.raises(CommandError):
+        c.capture_patch()  # decide about the flat frame first
+    c.skip_flat_frame()
+    status = c.status()
+    assert status.calibration.flat == "skipped" and status.prompt is Prompt.PLACE_PATCH
+    assert status.allows(Command.CAPTURE_FLAT_FRAME)  # still possible later
+    assert not status.allows(Command.SKIP_FLAT_FRAME)
+
+    # Seven strips, but all of them grey: enough in number, not in colour.
+    greys = [i for i, p in enumerate(default_card().patches) if abs(p.lab.a) + abs(p.lab.b) < 4]
+    for index in range(7):
+        lay_patch(rig, Lab(20.0 + 10.0 * index, 0.0, 0.0))
+        c.capture_patch(index)
+        rig.wait()
+    assert greys and c.status().calibration.can_finish
+    c.finish_patch_calibration()
+    status = rig.wait(60.0)
+    assert status.message.startswith("Die Kalibrierung lässt sich nicht berechnen: ")
+    assert_german(status.message)
+    assert not status.calibration.saved and status.calibrated.camera is None
+    assert rig.db.latest_calibration(CalibrationKind.CAMERA) is None
+    assert status.state is State.IDLE and rig.db.list_events(kind=EventKind.FAULT) == []
+    assert status.allows(Command.CAPTURE_PATCH)  # repeat patches and try again
+
+
+def test_which_camera_calibration_the_dashboard_offers_is_a_setting(rigs):
+    rig = rigs.make({"control": {"camera_calibration_default": "card"}})
+    status = rig.controller.status()
+    assert status.camera_calibration_default == "card"
+    # Both stay available whatever the default is.
+    assert status.allows(Command.START_CAMERA_CALIBRATION)
+    assert status.allows(Command.START_PATCH_CALIBRATION)
+    with pytest.raises(ConfigError):
+        Settings().with_overrides({"control": {"camera_calibration_default": "grid"}})
+
+
+def test_calibration_reasons_are_german_for_card_patch_flat_and_fit():
+    for subject, start in (
+        ("card", "Die Referenzkarte ist nicht auswertbar"),
+        ("patch", "Das Farbfeld ist nicht auswertbar"),
+        ("flat", "Das Weissbild ist nicht brauchbar"),
+        ("fit", "Die Kalibrierung lässt sich nicht berechnen"),
+    ):
+        for reason in REASONS:
+            for patch in (None, 4):
+                message = calibration_problem(
+                    CalibrationError("english text", reason, patch), subject
+                )
+                assert message.startswith(start) and message.endswith(".")
+                assert_german(message)
+        assert calibration_problem(ValueError("something unmapped"), subject) == f"{start}."
+    error = CalibrationError("patch 9 (x) is not one flat colour", "not_flat", 4)
+    # The attributes decide, not the wording.
+    assert "Farbfeld 4 ist nicht einfarbig" in calibration_problem(error, "card")
+    assert "Karte" in calibration_problem(error, "card")
+    assert "Karte" not in calibration_problem(error, "patch")
 
 
 def test_sensor_calibration_dark_white_patches(rigs):
