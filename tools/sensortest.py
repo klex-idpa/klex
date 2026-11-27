@@ -56,6 +56,11 @@ def main(argv: list[str] | None = None, hardware=None) -> int:
             print("  Zu nah an der Sättigung: sensor.gain oder LED-Strom senken.")
         elif peak < 0.1:
             print("  Sehr dunkel: sensor.gain erhöhen, damit die Auflösung reicht.")
+        elif peak < 0.5:
+            # White is the brightest thing the sensor ever sees, every mix is
+            # darker. So white should use the upper half of the range.
+            print("  Hinweis: Über dem weissen Untergrund sind 50 bis 90 % das Ziel.")
+            print("  Liegt jetzt Weiss unter dem Sensor, sensor.gain oder LED-Strom erhöhen.")
         sensor.set_led(False)
         dark = sensor.read()
         print(_row("Dunkel", dark.as_array()))

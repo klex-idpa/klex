@@ -94,7 +94,7 @@ Alle Befehle im Ordner `klex` ausführen. Jedes Skript sagt, was zu sehen sein s
 | 3 | `.venv/bin/python tools/pumpenbanktest.py` | alle fünf Pumpen über den Treiber | jede Pumpe läuft 2 s allein, danach steht alles |
 | 4 | `.venv/bin/python tools/notaustest.py` | Not-Aus-Eingang | jeder Druck erscheint als «GEDRÜCKT», Kabel abziehen ebenfalls |
 | 5 | `.venv/bin/python tools/ruehrertest.py` | Rührer | dreht 5 s, steht danach. Mit `--seconds 10 --repeat 3` dreimal: Er muss jedes Mal von selbst mit derselben Drehzahl anlaufen. Anlauf- und Auslaufzeit stoppen und notieren (für `stirring.stir_time_s` und `settle_time_s`) |
-| 6 | `.venv/bin/python tools/sensortest.py` | Farbsensor | zehn Messungen, Streuung klein, hellster Kanal zwischen 10 und 90 % |
+| 6 | `.venv/bin/python tools/sensortest.py` | Farbsensor | zehn Messungen, Streuung klein, keine Warnung des Skripts. Über dem weissen Untergrund soll der hellste Kanal zwischen 50 und 90 % des Vollausschlags liegen |
 | 7 | `.venv/bin/python tools/kameratest.py` | Kamera | Bild gespeichert, keine «ABWEICHUNG», Bild scharf und farbrichtig |
 | 8 | `.venv/bin/python tools/displaytest.py` | Display | Balken Rot, Grün, Blau, Weiss von links, danach alle Zustände lesbar |
 
@@ -180,11 +180,11 @@ sudo systemctl start klex
 
 Das Programm sagt bei jedem Schritt, was zu tun ist, und wartet. `Ctrl-C` bricht ab; Pumpen und Rührer werden dabei ausgeschaltet. Fehlt eine Kalibrierung, trägt es den Test als «nicht durchgeführt» ein. Die leeren Formulare für T01, T10, T16, T18, T19 und T20 stehen in `docs/testformulare.md`.
 
-Die Befehle beginnen am Pi mit `.venv/bin/python`, wie die Skripte in `tools/`. Nicht `uv run` verwenden: Der Pi hat im Betrieb kein Internet, und `uv run` würde die Python-Umgebung neu aufbauen wollen.
+Die Befehle beginnen am Pi mit `.venv/bin/python`, wie die Skripte in `tools/`. Nicht `uv run` verwenden: `uv run` will zusätzlich die Entwicklungswerkzeuge installieren, und der Pi hat im Betrieb kein Internet.
 
 Für T13 und den Schritt «dashboard» von T12 liefert das Protokollprogramm das Dashboard selbst aus, weil der Dienst angehalten ist: Adresse `http://10.42.0.1:8000` (Port 8000, nicht 80). Das Programm nennt die Adresse.
 
-Der Ordner `data/protokoll/` ist **nicht** Teil der täglichen Sicherung. Nach jeder Testsitzung auf den Laptop holen: `scp -r <Benutzer>@10.42.0.1:klex/data/protokoll ./`.
+Der Ordner `data/protokoll/` ist Teil der täglichen Sicherung. Nach einer Testsitzung lohnt sich eine Sicherung von Hand: `./deploy/backup.sh`.
 
 ## Datensicherung (Q05)
 
@@ -257,7 +257,7 @@ Diese Punkte sind Annahmen aus Datenblättern und Dokumentation. Jeder wird mit 
 
 - [ ] `sensor.gain = 8` ist als Verstärkungsfaktor 8x umgesetzt (Registerwert 4), nicht als Registerwert 8.
 - [ ] Die LED des Sensormoduls hängt am LED-Treiber des AS7341 (Pin LDR) und leuchtet bei «LED ein».
-- [ ] Mit Verstärkung, Integrationszeit und LED-Strom liegt der hellste Kanal über Weiss zwischen etwa 50 und 90 % des Vollausschlags. (`sensortest.py`)
+- [ ] Mit Verstärkung, Integrationszeit und LED-Strom liegt der hellste Kanal über dem weissen Untergrund zwischen 50 und 90 % des Vollausschlags. Weiss ist das Hellste, was der Sensor je sieht: Darüber droht Sättigung, darunter bleibt Auflösung ungenutzt, und jede Mischung ist dunkler. Das Skript warnt hart erst unter 10 % und über 90 %; zwischen 10 und 50 % gibt es einen Hinweis. (`sensortest.py`)
 
 **Kamera (Camera Module 3)**
 
