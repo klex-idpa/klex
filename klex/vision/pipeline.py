@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import numpy as np
 
+from klex.color.lab import Lab
 from klex.color.reference import ReferenceCard
 from klex.config import Settings
 from klex.vision import calibration as fitting
@@ -28,6 +31,31 @@ class KlexVision:
 
     def compare_forms(self, frame: np.ndarray, card: ReferenceCard):
         return fitting.compare_forms(frame, card, self.settings.vision)
+
+    def start_patch_calibration(self, reference: str) -> fitting.PatchCalibrator:
+        """Open a calibration from single patches, one frame each (F11).
+
+        ``reference`` names the source of the colours, a colour fan for
+        example. Then ``set_flat``, ``add_patch`` and ``finish`` on the result.
+        """
+        return fitting.PatchCalibrator(self.settings.vision, reference)
+
+    def calibrate_patches(
+        self,
+        captures: Iterable[fitting.PatchCapture],
+        reference: str,
+        flat: np.ndarray | None = None,
+    ) -> CameraCalibration:
+        """The same from a finished list of captures, without the report."""
+        return fitting.calibrate_patches(
+            captures, self.settings.vision, reference, flat, holdout=False
+        ).calibration
+
+    def patch_colour(self, frame: np.ndarray, calibration: CameraCalibration) -> Lab:
+        """CIELAB of a single patch lying at ``vision.patch_region``."""
+        sample = fitting.sample_patch(frame, self.settings.vision)
+        correction = fitting.Correction.from_calibration(calibration)
+        return Lab.from_array(correction.to_lab(np.array(sample.rgb), sample.u2, sample.v2))
 
     def to_lab(self, pixels: np.ndarray, calibration: CameraCalibration) -> np.ndarray:
         """Camera RGB to CIELAB for pixels without a known place in the frame.

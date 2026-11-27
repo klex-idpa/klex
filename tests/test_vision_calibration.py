@@ -8,6 +8,7 @@ import pytest
 from klex.api.db import CalibrationKind, Database
 from klex.color import Lab, default_card
 from klex.color.lab import delta_e_2000_many, lab_to_linear_srgb
+from klex.config import ConfigError
 from klex.hal.sim import CardScene, ObjectScene
 from klex.hal.sim.bench import calibrate_camera
 from klex.vision import CameraCalibration, create_vision
@@ -135,9 +136,9 @@ def test_patch_positions_follow_the_configured_card_region(settings, card):
     assert full[0] == (25, 25, 75, 75) and len(full) == 24
     region = settings.with_overrides({"vision": {"card_region": [0.5, 0.5, 1.0, 1.0]}})
     assert patch_boxes(card, 600, 400, region.vision)[0] == (312, 212, 338, 238)
-    bad = settings.with_overrides({"vision": {"card_region": [0.5, 0.0, 0.2, 1.0]}})
-    with pytest.raises(ValueError):
-        patch_boxes(card, 600, 400, bad.vision)
+    for name in ("card_region", "patch_region"):
+        with pytest.raises(ConfigError):
+            settings.with_overrides({"vision": {name: [0.5, 0.0, 0.2, 1.0]}})
 
 
 def test_card_in_a_part_of_the_frame(settings, card, card_frame):
