@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+import pytest
+from controlkit import FAR_TARGET, RECIPE, Rigs
+
+from klex.api.db import CalibrationKind, Database, EventKind, RunMode
+from klex.color import total_ml
+from klex.control import Command, CommandError, EndReason, State
+from klex.hal import Component, FaultKind
+from klex.hal.sim import ObjectScene
+
+
+@pytest.fixture
+def rigs():
+    rigs = Rigs()
+    yield rigs
+    rigs.close()
+
+
+def start_far_mix(rig) -> None:
+    rig.controller.set_target(FAR_TARGET)
+    rig.wait()
+    rig.controller.start_mix()
+
+
+def assert_nothing_moves(rig) -> None:
+    world = rig.hw.world
+    assert world.pump_flowing() is None and rig.hw.pumps.running() is None
+    assert not world.stirrer_turning() and not rig.hw.stirrer.is_on()
+    assert not rig.hw.pumps.is_armed() and not rig.hw.stirrer.is_armed()
+    before = world.cup_volumes()
+    rig.hw.clock.advance(60.0)
+    assert world.cup_volumes() == before
+
+
+# Start and restart (F06, T02) --------------------------------------------------
+
+
+def test_after_a_restart_no_pump_runs_without_a_command(rigs, tmp_path):
+    db = Database(tmp_path / "klex.sqlite3")
+    rig = rigs.make(db=db)
+    start_far_mix(rig)
+    assert rig.wait().state is State.DONE
+    rig.controller.shutdown()
+    # A run that never got its end: power was cut in the middle of it.
+    lost = db.start_run(RunMode.MIX, FAR_TARGET)
+
+    # Power on again: a new device object and a new controller on the old data.
+    again = rigs.make(db=db, calibrated=False, start=False)
+    assert again.hw.world.pump_flowing() is None  # before initialisation: no signal
+    status = again.controller.startup()
+    assert status.state is State.IDLE and not status.busy and status.run_id is None
+    again.hw.clock.advance(120.0)
+    assert again.hw.world.pump_flowing() is None and again.hw.pumps.running() is None
+    assert not again.hw.world.stirrer_turning()
+    assert again.hw.world.total_volume() == 0.0
+    assert again.hw.display.current.state == "Leerlauf"
+    # The stored calibrations are active again (F53).
+    assert status.calibrated.pump is not None and status.calibrated.sensor is not None
+    # The interrupted run is closed in the log instead of staying open for ever.
+    assert db.get_run(lost).end_reason == EndReason.FAULT
+
+
+def test_commands_before_startup_are_refused(rigs):
+    rig = rigs.make(start=False)
+    with pytest.raises(CommandError):
+        rig.controller.set_target(FAR_TARGET)
+    assert rig.controller.status().allowed_commands == ()
+
+
+# Emergency stop (F60 to F62, T11) ----------------------------------------------
+
+
+@pytest.mark.parametrize(("during", "delay"), [(State.DOSE, 2.0), (State.STIR, 4.0)])
+def test_emergency_stop_freezes_the_run_until_acknowledged(rigs, during, delay):
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    moving = []
+
+    def press() -> None:
+        moving.append((world.pump_flowing(), world.stirrer_turning()))
+        world.press_estop()
+
+    rig.on_state(during, lambda: rig.hw.clock.call_later(delay, press))
+    start_far_mix(rig)
+    status = rig.wait()
+
+    # It really was pressed while the actuator was moving.
+    assert moving == ([(0, False)] if during is State.DOSE else [(None, True)])
+    assert status.state is State.ABORT and status.end_reason is EndReason.EMERGENCY_STOP
+    assert status.estop_pressed and status.reason_text == "Not-Aus betätigt"
+    assert status.allowed_commands == ()
+
+    # Frozen: recipe, round, dosed amounts, last measurement (none yet).
+    assert status.recipe.volumes_ml == RECIPE and status.round == 1
+    assert status.last_measurement is None
+    (frozen,) = status.history
+    assert frozen.outcome is EndReason.EMERGENCY_STOP and frozen.measured is None
+    assert frozen.cup_ml == status.cup_ml
+    assert status.cup_ml == pytest.approx(world.cup_volumes(), abs=0.5)
+    if during is State.DOSE:
+        assert 0 < total_ml(status.cup_ml) < total_ml(RECIPE)
+    else:
+        assert total_ml(status.cup_ml) == pytest.approx(total_ml(RECIPE))
+
+    # Logged, with the frozen run.
+    (event,) = rig.db.list_events(kind=EventKind.EMERGENCY_STOP)
+    assert event.run_id == status.run_id
+    assert event.details["state"] == during.value and event.details["round"] == 1
+    assert event.details["cup_ml"] == list(status.cup_ml)
+    assert event.details["recipe_ml"] == list(RECIPE)
+    run = rig.db.get_run(status.run_id)
+    assert run.end_reason == EndReason.EMERGENCY_STOP and run.finished_at is not None
+    (stored,) = rig.db.list_rounds(run.id)
+    assert stored.outcome == EndReason.EMERGENCY_STOP and stored.dosed_ml == frozen.dosed_ml
+
+    # Shown on the display.
+    shown = rig.hw.display.current
+    assert shown.state == "Abbruch" and shown.reason == "Not-Aus betätigt"
+    assert_nothing_moves(rig)
+
+    # Still pressed: no way out.
+    with pytest.raises(CommandError):
+        c.acknowledge()
+
+    # Released: stays in Abbruch, nothing restarts on its own (F62).
+    world.release_estop()
+    status = rig.wait()
+    assert status.state is State.ABORT and not status.estop_pressed
+    assert status.allowed_commands == (Command.ACKNOWLEDGE,)
+    assert status.cup_ml == frozen.cup_ml and status.recipe is not None
+    assert_nothing_moves(rig)
+    for refused in (c.start_mix, lambda: c.set_target(FAR_TARGET), c.reset, c.abort):
+        with pytest.raises(CommandError):
+            refused()
+    assert_nothing_moves(rig)
+
+    # Acknowledged: Leerlauf, armed, but still nothing moves without a command.
+    c.acknowledge()
+    status = rig.wait()
+    assert status.state is State.IDLE and status.run_id is None and status.end_reason is None
+    assert rig.hw.pumps.is_armed() and world.pump_flowing() is None
+    assert len(rig.db.list_events(kind=EventKind.ACKNOWLEDGE)) == 1
+
+    # And the device works again.
+    world.empty_cup()
+    start_far_mix(rig)
+    assert rig.wait().state is State.DONE
+
+
+def test_emergency_stop_in_leerlauf_also_needs_an_acknowledgement(rigs):
+    rig = rigs.make()
+    rig.hw.world.press_estop()
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.EMERGENCY_STOP
+    assert len(rig.db.list_events(kind=EventKind.EMERGENCY_STOP)) == 1
+    with pytest.raises(CommandError):
+        rig.controller.set_target(FAR_TARGET)
+    rig.hw.world.release_estop()
+    rig.wait()
+    rig.controller.acknowledge()
+    assert rig.wait().state is State.IDLE
+
+
+def test_start_with_the_emergency_stop_pressed(rigs):
+    rig = rigs.make(start=False)
+    rig.hw.world.press_estop()
+    rig.controller.startup()
+    status = rig.wait()
+    assert status.state is State.ABORT and status.estop_pressed
+    assert not rig.hw.pumps.is_armed()
+
+
+# Faults (F63, T12) -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", [FaultKind.MISSING, FaultKind.TIMEOUT])
+def test_sensor_fault_during_a_run_stops_safely(rigs, kind):
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    rig.on_state(State.STIR, lambda: world.inject_fault(Component.SENSOR, kind))
+    start_far_mix(rig)
+    status = rig.wait()
+
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.fault.source == "sensor" and status.fault.kind == kind.value
+    assert "Farbsensor" in status.reason_text
+    assert rig.hw.display.current.reason == status.reason_text
+    assert_nothing_moves(rig)
+    (event,) = rig.db.list_events(kind=EventKind.FAULT)
+    assert event.run_id == status.run_id and event.details["fault"]["source"] == "sensor"
+    assert rig.db.get_run(status.run_id).end_reason == EndReason.FAULT
+    # What was dosed before the fault is not lost.
+    assert total_ml(status.cup_ml) == pytest.approx(total_ml(RECIPE))
+
+    # Acknowledged while the sensor is still gone: the fault stays visible and
+    # the next run stops before a pump starts.
+    c.acknowledge()
+    status = rig.wait()
+    assert status.state is State.IDLE
+    assert [f.source for f in status.hardware_faults] == ["sensor"]
+    world.empty_cup()
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.ABORT and world.total_volume() == 0.0
+
+    # Sensor back: usable again.
+    world.clear_fault(Component.SENSOR)
+    c.acknowledge()
+    status = rig.wait()
+    assert status.state is State.IDLE and status.hardware_faults == ()
+    start_far_mix(rig)
+    assert rig.wait().state is State.DONE
+
+
+def test_missing_camera_stops_safely_and_the_device_stays_usable(rigs):
+    rig = rigs.make()
+    c, world = rig.controller, rig.hw.world
+    world.inject_fault(Component.CAMERA, FaultKind.MISSING)
+    c.capture()
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.fault.source == "camera" and "Kamera" in status.reason_text
+    assert_nothing_moves(rig)
+    assert len(rig.db.list_events(kind=EventKind.FAULT)) == 1
+
+    world.clear_fault(Component.CAMERA)
+    c.acknowledge()
+    assert rig.wait().state is State.IDLE
+    world.scene = ObjectScene(((FAR_TARGET, 1.0),), 0.5)
+    c.capture()
+    assert rig.wait().state is State.SELECT
+
+
+def test_missed_heartbeat_stops_a_running_flow(rigs):
+    rig = rigs.make(heartbeat=True)
+    c = rig.controller
+    timeout = rig.settings.control.heartbeat_timeout_s
+    # While nothing runs, a silent dashboard is no fault.
+    rig.hw.clock.advance(10 * timeout)
+    assert c.status().state is State.IDLE
+
+    start_far_mix(rig)  # and then never a sign of life again
+    status = rig.wait()
+    assert status.state is State.ABORT and status.end_reason is EndReason.FAULT
+    assert status.fault.source == "dashboard" and status.fault.kind == "connection"
+    assert "Dashboard" in status.reason_text
+    assert_nothing_moves(rig)
+    (event,) = rig.db.list_events(kind=EventKind.FAULT)
+    assert event.run_id == status.run_id
+    assert rig.db.get_run(status.run_id).end_reason == EndReason.FAULT
+
+    # Connection back: acknowledge, and with regular signs of life the run completes.
+    c.acknowledge()
+    assert rig.wait().state is State.IDLE
+    rig.hw.world.empty_cup()
+
+    def alive() -> None:
+        c.heartbeat()
+        rig.hw.clock.call_later(1.0, alive)
+
+    alive()
+    start_far_mix(rig)
+    status = rig.wait()
+    assert status.state is State.DONE and status.end_reason is EndReason.NO_IMPROVEMENT
+
+
+def test_watchdog_interrupts_a_pump_run_in_real_time(rigs, monkeypatch):
+    # With a clock that follows real time the flow sits inside one long pump
+    # run. Only the watchdog thread can end it when the dashboard goes silent.
+    monkeypatch.setenv("KLEX_SIM_SPEED", "100")
+    rig = rigs.make({"control": {"watchdog_interval_s": 0.02}}, calibrated=False, heartbeat=True)
+    c = rig.controller
+    c.start_pump_calibration(4)
+    c.run_pump_calibration(60.0)
+    status = rig.wait()
+    assert status.state is State.ABORT and status.fault.source == "dashboard"
+    assert rig.hw.world.pump_flowing() is None and not rig.hw.pumps.is_armed()
+    assert 0 < rig.hw.world.total_volume() < 40.0  # far from the 60 ml of a full run
+
+
+def test_empty_photo_box_is_not_a_fault(rigs):
+    rig = rigs.make()
+    rig.hw.world.scene = ObjectScene()
+    rig.controller.capture()
+    status = rig.wait()
+    assert status.state is State.IDLE and "leer" in status.message
+    assert status.allows(Command.SET_TARGET) and status.allows(Command.CAPTURE)
+    assert rig.db.list_events(kind=EventKind.FAULT) == []
+
+
+def test_stored_calibration_of_another_method_is_not_used(rigs):
+    db = Database(":memory:")
+    rig = rigs.make(db=db, start=False)
+    for kind in (CalibrationKind.CAMERA, CalibrationKind.SENSOR):
+        data = dict(db.latest_calibration(kind).data, method="something-older")
+        db.save_calibration(kind, data)
+    status = rig.controller.startup()
+    assert status.state is State.IDLE
+    assert status.calibrated.camera is None and status.calibrated.sensor is None
+    assert status.calibrated.pump is not None
+    assert not status.allows(Command.CAPTURE)
+    assert status.allows(Command.START_CAMERA_CALIBRATION)

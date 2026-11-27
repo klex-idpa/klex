@@ -1,0 +1,234 @@
+"""The observable status of the controller and the names of its commands.
+
+A ``Status`` is an immutable snapshot. The dashboard (session S5) renders it
+and enables its buttons from ``allowed_commands``. ``to_dict()`` gives plain
+JSON data.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum, StrEnum
+from typing import Any
+
+import numpy as np
+
+from klex.color.lab import Lab
+from klex.color.mix import Volumes
+from klex.color.optimizer import Recipe
+from klex.control.state import EndReason, State
+from klex.vision.api import DominantColour
+
+
+class Mode(StrEnum):
+    """What the device is being used for right now (chapter "Betriebsarten")."""
+
+    NONE = "none"
+    MIX = "mix"  # F50
+    DATA_CAPTURE = "data_capture"  # F51
+    SELFTEST = "selftest"  # F52
+    CALIBRATE_PUMP = "calibrate_pump"  # F53
+    CALIBRATE_CAMERA = "calibrate_camera"  # F53
+    CALIBRATE_SENSOR = "calibrate_sensor"  # F53
+
+
+class Command(StrEnum):
+    """Every command of the controller. The value is the method name."""
+
+    CAPTURE = "capture"
+    SELECT_COLOUR = "select_colour"
+    SET_TARGET = "set_target"
+    START_MIX = "start_mix"
+    ABORT = "abort"
+    ACKNOWLEDGE = "acknowledge"
+    RESET = "reset"
+    START_DATA_CAPTURE = "start_data_capture"
+    ADD_DATA_POINT = "add_data_point"
+    CONFIRM_CUP_CHANGE = "confirm_cup_change"
+    START_SELFTEST = "start_selftest"
+    START_PUMP_CALIBRATION = "start_pump_calibration"
+    RUN_PUMP_CALIBRATION = "run_pump_calibration"
+    ENTER_PUMP_AMOUNT = "enter_pump_amount"
+    START_CAMERA_CALIBRATION = "start_camera_calibration"
+    CAPTURE_CAMERA_CALIBRATION = "capture_camera_calibration"
+    START_SENSOR_CALIBRATION = "start_sensor_calibration"
+    MEASURE_SENSOR_STEP = "measure_sensor_step"
+    SAVE_CALIBRATION = "save_calibration"
+    END_SESSION = "end_session"
+
+
+class Prompt(StrEnum):
+    """What the device is waiting for the user to do."""
+
+    CUP_CHANGE = "cup_change"  # put a fresh, empty cup in place, then confirm
+    MEASURING_CUP = "measuring_cup"  # put a measuring cup under the dosing head
+    ENTER_AMOUNT = "enter_amount"  # type in what the pump delivered
+    PLACE_CARD = "place_card"  # lay the reference card into the photo box
+    SENSOR_DARK = "sensor_dark"  # nothing to do, the LED is switched off
+    SENSOR_WHITE = "sensor_white"  # white ground under the sensor
+    SENSOR_PATCH = "sensor_patch"  # the named card patch under the sensor
+
+
+PROMPT_TEXT: dict[Prompt, str] = {
+    Prompt.CUP_CHANGE: "Leeren Becher einsetzen und bestätigen",
+    Prompt.MEASURING_CUP: "Messbecher unter den Dosierkopf stellen",
+    Prompt.ENTER_AMOUNT: "Gemessene Menge in ml eingeben",
+    Prompt.PLACE_CARD: "Referenzkarte in die Fotobox legen",
+    Prompt.SENSOR_DARK: "Dunkelwert messen (Beleuchtung aus)",
+    Prompt.SENSOR_WHITE: "Weissen Untergrund an die Messposition legen",
+    Prompt.SENSOR_PATCH: "Farbfeld der Referenzkarte an die Messposition legen",
+}
+
+
+@dataclass(frozen=True)
+class FaultInfo:
+    """A fault as it is shown and logged (F63)."""
+
+    source: str  # a Component value, "dashboard" or "internal"
+    kind: str  # a FaultKind value, "connection" or "internal"
+    message: str  # German, for display and dashboard
+    detail: str = ""  # English, technical, for the log
+
+
+@dataclass(frozen=True)
+class RoundInfo:
+    """One round of the current run. Number 1 is the first mix."""
+
+    number: int
+    dosed_ml: Volumes  # added in this round, from run times and calibration
+    cup_ml: Volumes  # whole cup content after the round
+    measured: Lab | None  # None if the round was stopped before the measurement
+    delta_e: float | None
+    outcome: EndReason | None  # set on the round in which the run ended
+    duration_s: float
+
+
+@dataclass(frozen=True)
+class CalibrationDates:
+    """When each active calibration was stored. None: never calibrated."""
+
+    pump: datetime | None = None
+    camera: datetime | None = None
+    sensor: datetime | None = None
+
+
+@dataclass(frozen=True)
+class DataCaptureInfo:
+    series: str  # identifier of the current cup in the database
+    cup_number: int
+    points_in_cup: int
+    points_total: int
+    room_ml: float  # what still fits into the cup
+
+
+@dataclass(frozen=True)
+class SelftestResult:
+    patch: str
+    target: Lab
+    run_id: int | None
+    end_reason: EndReason
+    final_delta_e: float | None
+    rounds: int
+    delta_e_per_round: tuple[float | None, ...]
+
+
+@dataclass(frozen=True)
+class SelftestInfo:
+    series: str
+    patches: tuple[str, ...]  # the chosen targets, in order
+    next_index: int  # index of the target that runs after the next cup change
+    results: tuple[SelftestResult, ...]
+    finished: bool
+
+
+@dataclass(frozen=True)
+class CalibrationInfo:
+    """Progress of the guided calibration that is open (F53)."""
+
+    kind: str  # "pump", "camera" or "sensor"
+    can_save: bool
+    # Pump
+    channel: int | None = None
+    runs: tuple[tuple[float, float], ...] = ()  # (seconds, measured ml)
+    pending_run_s: float | None = None  # a run whose amount is not entered yet
+    suggested_run_s: float | None = None
+    flow_ml_per_s: float | None = None
+    afterflow_ml: float | None = None
+    # Sensor
+    next_step: str | None = None  # "dark", "white" or "patch"
+    next_patch: int | None = None
+    next_patch_name: str | None = None
+    next_patch_lab: Lab | None = None
+    patches_measured: tuple[int, ...] = ()
+    patches_total: int = 0
+    # Camera
+    residual_delta_e: float | None = None
+
+
+@dataclass(frozen=True)
+class Status:
+    revision: int  # grows with every push, to drop late arrivals
+    state: State
+    mode: Mode
+    busy: bool  # a flow is being executed
+    stopping: bool  # a stop was requested and is being carried out
+    allowed_commands: tuple[Command, ...]
+    prompt: Prompt | None
+    message: str | None  # German note about the last command, not an error state
+
+    round: int | None  # current round of a mixing run
+    max_rounds: int | None
+    target: Lab | None
+    target_source: str
+    candidates: tuple[DominantColour, ...]  # after Erfassen, for Auswahl
+    recipe: Recipe | None
+    cup_ml: Volumes
+    last_measurement: Lab | None
+    last_delta_e: float | None
+    history: tuple[RoundInfo, ...]
+    run_id: int | None
+
+    end_reason: EndReason | None  # why the run ended (Fertig) or stopped (Abbruch)
+    reason_text: str | None  # the same in German, with the fault named
+    fault: FaultInfo | None
+    estop_pressed: bool
+    hardware_faults: tuple[FaultInfo, ...]  # found at start or at the last acknowledge
+    calibrated: CalibrationDates
+
+    data_capture: DataCaptureInfo | None = None
+    selftest: SelftestInfo | None = None
+    calibration: CalibrationInfo | None = None
+
+    @property
+    def cup_total_ml(self) -> float:
+        return float(sum(self.cup_ml))
+
+    def allows(self, command: Command | str) -> bool:
+        return command in self.allowed_commands
+
+    def to_dict(self) -> dict[str, Any]:
+        data = plain(self)
+        data["cup_total_ml"] = self.cup_total_ml
+        data["prompt_text"] = None if self.prompt is None else PROMPT_TEXT[self.prompt]
+        return data
+
+
+def plain(value: Any) -> Any:
+    """Turn status data into what ``json.dumps`` accepts."""
+    if isinstance(value, Lab):
+        return {"L": value.L, "a": value.a, "b": value.b, "hex": value.to_hex()}
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
+    if isinstance(value, dict):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple | set | frozenset | np.ndarray):
+        return [plain(v) for v in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value

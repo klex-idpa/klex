@@ -63,6 +63,15 @@ class MixingSettings:
     # Not from the Pflichtenheft: a correction must promise at least this gain
     # in Delta E, otherwise "no addition improves the mix" (F44).
     min_improvement_delta_e: float = 0.2
+    # Not from the Pflichtenheft: settings of the numerical search (F21, F43).
+    # The problem is not convex, so the optimizer starts from several mixes:
+    # the best of ``optimizer_candidates`` random ones.
+    optimizer_starts: int = 6
+    optimizer_candidates: int = 2000
+    # Not from the Pflichtenheft: what filling the whole cup may cost in
+    # Delta E. Makes the optimizer prefer the smaller of two equally good
+    # additions, so that volume stays free for later rounds (F32).
+    volume_penalty_delta_e: float = 2.0
 
 
 @dataclass(frozen=True)
@@ -74,6 +83,9 @@ class DosingSettings:
     calibration_run_s: float = 20.0  # F53: fixed run time of the guided calibration
     test_dose_ml: float = 20.0  # T03
     max_run_s: float = 150.0  # a single pump run longer than this is refused
+    # F53: every second run of the guided pump calibration is this short, so
+    # that two different run times separate flow rate and afterflow.
+    calibration_short_run_s: float = 5.0
     pause_between_pumps_s: float = 0.3
 
 
@@ -95,6 +107,10 @@ class SensorSettings:
     atime: int = 29
     astep: int = 599
     led_current_ma: int = 12
+    # Not from the Pflichtenheft: pull of the calibration matrix towards the
+    # ideal sensor (F41). Larger values give a calmer matrix, smaller ones a
+    # closer fit to the reference patches.
+    calibration_ridge: float = 1e-3
 
 
 @dataclass(frozen=True)
@@ -196,11 +212,37 @@ class VisionSettings:
 class ModelSettings:
     train_fraction: float = 0.8  # F20, T06: share of data points used for training
     repeat_mix_delta_e: float = 3.0  # T17 (vorläufig)
+    # Not from the Pflichtenheft: everything below is our own choice.
+    split_seed: int = 0  # which data points end up in the test part (T06)
+    min_data_points: int = 10  # fewer points than this are not fitted
+    mlp_hidden_units: int = 12  # F24: size of the one hidden layer
+    mlp_alpha: float = 0.01  # F24: weight decay of the neural net
 
 
 @dataclass(frozen=True)
 class SelftestSettings:
     targets_per_run: int = 3  # F52
+
+
+@dataclass(frozen=True)
+class ControlSettings:
+    """Values of the control layer (session S4). None is from the Pflichtenheft."""
+
+    # F63: without a sign of life from the dashboard for this long, a running
+    # flow is stopped safely. 0 switches the monitoring off (tests, demo).
+    heartbeat_timeout_s: float = 5.0
+    # Real seconds between two looks of the watchdog thread at the heartbeat.
+    watchdog_interval_s: float = 0.2
+    # Longest uninterrupted wait inside a flow. After each slice the flow
+    # looks for a stop request and a lost connection.
+    poll_interval_s: float = 0.5
+    # F51: size of the first random mix in an empty cup and of every further
+    # random addition. A cup change is asked for once the next one no longer fits.
+    # Time one measurement (F40) is assumed to take when a correction round
+    # is checked against the time limit of F44 before it starts.
+    measure_time_estimate_s: float = 1.0
+    data_capture_first_ml: float = 30.0
+    data_capture_addition_ml: float = 12.0
 
 
 @dataclass(frozen=True)
@@ -324,6 +366,7 @@ class Settings:
     vision: VisionSettings = field(default_factory=VisionSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
     selftest: SelftestSettings = field(default_factory=SelftestSettings)
+    control: ControlSettings = field(default_factory=ControlSettings)
     wiring: WiringSettings = field(default_factory=WiringSettings)
     paths: PathSettings = field(default_factory=PathSettings)
 
