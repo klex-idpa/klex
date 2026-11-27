@@ -70,13 +70,14 @@ class Vision(Protocol):
         """The dominant colours of the object in the frame (F12).
 
         Three to five colours (``Settings.vision``), largest share first. Fewer
-        are returned if the frame does not hold that many distinct colours.
+        are returned if the object does not hold that many distinct colours,
+        none if the box is empty. Shares are relative to the object.
         """
         ...
 
 
 def create_vision(settings: Settings) -> Vision:
-    """The image processing used in operation. S2 replaces the body."""
-    from klex.vision.placeholder import PlaceholderVision
+    """The image processing used in operation."""
+    from klex.vision.pipeline import KlexVision
 
-    return PlaceholderVision(settings)
+    return KlexVision(settings)

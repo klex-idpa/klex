@@ -1,4 +1,7 @@
-"""The seams for S2 and S3: each interface has a working stand-in behind it."""
+"""The seams for S3: each interface has a working stand-in behind it.
+
+The vision seam is filled by S2 and tested in ``test_vision_*.py``.
+"""
 
 from __future__ import annotations
 
@@ -20,9 +23,7 @@ from klex.color import (
 from klex.color.mix import add_volumes, as_volumes
 from klex.color.model import MODEL_FILE_NAME
 from klex.config import Settings
-from klex.hal.sim import ObjectScene
-from klex.hal.sim.bench import calibrate_camera, calibrate_sensor, measure
-from klex.vision import CameraCalibration, create_vision
+from klex.hal.sim.bench import calibrate_sensor, measure
 
 
 def test_volume_helpers():
@@ -211,49 +212,3 @@ def test_sensor_calibration(hw, settings):
     dark = measure(hw)
     with pytest.raises(ValueError):
         calibrator.calibrate(dark, dark, [(dark, p.lab) for p in card.patches])
-
-
-# Vision ---------------------------------------------------------------------
-
-
-def test_camera_calibration_and_dominant_colours(hw, settings):
-    # F11, F12
-    vision = create_vision(settings)
-    card = default_card()
-    calibration = calibrate_camera(hw, vision, card)
-    assert calibration.n_patches == 24 and calibration.card == card.name
-    assert calibration.residual_delta_e < 3.0
-    assert CameraCalibration.from_dict(calibration.to_dict()) == calibration
-
-    colours = (Lab.from_hex("#c0392b"), Lab.from_hex("#2980b9"), Lab.from_hex("#f1c40f"))
-    hw.world.scene = ObjectScene(tuple(zip(colours, (3.0, 2.0, 1.0), strict=True)), coverage=0.6)
-    frame = hw.camera.capture()
-    found = vision.dominant_colours(frame, calibration)
-
-    assert settings.vision.min_colours <= len(found) <= settings.vision.max_colours
-    assert sum(c.share for c in found) == pytest.approx(1.0, abs=0.05)
-    assert [c.share for c in found] == sorted((c.share for c in found), reverse=True)
-    for colour, share in zip(colours, (0.3, 0.2, 0.1), strict=True):
-        best = min(found, key=lambda c: c.lab.delta_e(colour))
-        assert best.lab.delta_e(colour) < 4.0
-        assert best.share == pytest.approx(share, abs=0.03)
-
-    # Without calibration the same pixels are further off: F11 is needed.
-    raw = Lab.from_srgb8(frame[frame.shape[0] // 2, frame.shape[1] // 2 - frame.shape[1] // 6])
-    assert raw.delta_e(colours[0]) > 4.0
-
-    lab = vision.to_lab(frame, calibration)
-    assert lab.shape == frame.shape
-
-    # T04: the same reference colour again and again.
-    repeats = [
-        min(vision.dominant_colours(hw.camera.capture(), calibration),
-            key=lambda c: c.lab.delta_e(colours[1])).lab
-        for _ in range(5)
-    ]  # fmt: skip
-    assert max(a.delta_e(b) for a in repeats for b in repeats) < settings.camera.repeat_delta_e
-
-    with pytest.raises(ValueError):
-        vision.dominant_colours(frame.astype(float), calibration)
-    with pytest.raises(ValueError):
-        vision.calibrate(frame[:, :, 0], card)
