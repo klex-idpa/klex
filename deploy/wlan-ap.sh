@@ -61,6 +61,5 @@ cat <<TEXT
 
 WLAN "$SSID" läuft und startet bei jedem Einschalten von selbst.
 Adresse des Geräts: ${ADDRESS%/*}
-Am Laptop: mit "$SSID" verbinden, dann das Dashboard im Browser öffnen
-(Adresse und Port: docs/installation.md).
+Am Laptop: mit "$SSID" verbinden, dann im Browser http://${ADDRESS%/*} öffnen.
 TEXT
