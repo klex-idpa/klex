@@ -121,7 +121,21 @@ Das Bündel verbindet den Not-Aus-Eingang selbst mit `safe_stop()`. Die Steuerun
 | `SafetyViolation` | Der Aufrufer verlangt etwas Verbotenes (nicht scharf, zweite Pumpe, Sensor oder Kamera vor `initialise()`). Es wurde nichts eingeschaltet. |
 | `ValueError` | Ungültiges Argument (unbekannter Kanal, negative oder zu lange Laufzeit). |
 
-`Fault` hat die Felder `component` (`Component`: `pumps`, `stirrer`, `sensor`, `camera`, `display`, `estop`), `kind` (`FaultKind`: `missing` keine Antwort, `timeout` Zeitüberschreitung, `io` fehlerhafte Antwort) und `message` (englischer Text für das Protokoll). `str(fault)` ergibt eine Zeile für Log und Anzeige. Alle Komponenten melden Störungen in dieser einen Form.
+`Fault` hat die Felder `component` (`Component`: `pumps`, `stirrer`, `sensor`, `camera`, `display`, `estop`), `kind` (`FaultKind`, siehe unten) und `message` (englischer Text für das Protokoll). `str(fault)` ergibt eine Zeile für Log und Anzeige. Alle Komponenten melden Störungen in dieser einen Form.
+
+| `FaultKind` | Bedeutung |
+|---|---|
+| `missing` | Die Komponente antwortet gar nicht (fehlt, Bus ohne Antwort, Bibliothek fehlt). |
+| `timeout` | Die Komponente antwortet nicht rechtzeitig. |
+| `io` | Die Komponente antwortet mit einem Fehler oder mit Unsinn. |
+| `stuck` | Nur Pumpen und Rührer: Der Treiber hat versucht, den Ausgang abzuschalten, und konnte das nicht bestätigen. Der Aktor läuft womöglich weiter; nur die Trennung durch den Not-Aus hilft (F60). |
+
+Regeln für `stuck`, gleich für echte und simulierte Treiber:
+
+1. `stuck` genau dann, wenn ein Abschalten versucht wurde und nicht bestätigt werden konnte: beim Ende eines Pumpenlaufs, bei `off()` des Rührers, beim Rückschalten nach einem gescheiterten Einschalten (`run`-Start, `on()`), bei `safe_stop()` (wirft nie, aber `check()` meldet es danach) und bei `initialise()`, wenn der Aktor zu diesem Zeitpunkt an sein könnte (ein Lauf ist im Gang, der Rührer ist ein, oder ein früheres Abschalten ist gescheitert).
+2. Danach meldet `check()` bei jedem Aufruf `stuck`, bis ein `initialise()` gelingt. Der Not-Aus allein hebt es nicht auf.
+3. Nie `stuck`: eine Komponente, die beim Start fehlt oder nie eingeschaltet war. Ein Ausgang, der nicht reagiert, aber nie ein war und nie abgeschaltet werden musste, ist `io` oder `missing`.
+4. `stuck` kann im Simulator nicht mit `inject_fault` erzeugt werden (`ValueError`), sondern folgt aus `jam_output` (Abschnitt 3).
 
 Jede Komponente hat ausserdem: `component`, `initialise()` (wirft `HardwareFault`, wenn sie fehlt), `check() -> Fault | None` (wirft nie), `close()`.
 
@@ -139,7 +153,7 @@ Alles Warten oberhalb der HAL läuft über `hw.clock`, nie über `time.sleep`. N
 
 | Methode | Bedeutung |
 |---|---|
-| `run(channel: int, seconds: float) -> PumpRun` | Lässt eine Pumpe `seconds` lang laufen und kehrt erst zurück, wenn sie steht. |
+| `run(channel: int, seconds: float) -> PumpRun` | Lässt eine Pumpe `seconds` lang laufen und kehrt erst zurück, wenn sie steht. Ausnahme: Endet der Lauf mit `HardwareFault` der Art `stuck`, liess sich die Pumpe nicht abschalten und läuft womöglich weiter; es gibt kein `PumpRun`, die dosierte Menge ist unbekannt. Bei `missing`, `timeout` und `io` ist die Pumpe danach aus. |
 | `safe_stop()` | Alle Pumpen sofort aus, entschärft. Aus jedem Thread. Ein laufendes `run` kehrt zurück. |
 | `running() -> int \| None` | Kanal der laufenden Pumpe. |
 | `is_armed() -> bool` | Scharf, also zwischen `initialise()` und dem nächsten `safe_stop()`. |
@@ -161,7 +175,7 @@ Die Pumpe kennt nur Laufzeiten. Die Umrechnung zwischen ml und Sekunden macht `P
 
 ### Rührer (`Stirrer`)
 
-`on()` (wirft `SafetyViolation`, wenn nicht scharf), `off()` (normales Ausschalten, bleibt scharf), `is_on()`, `safe_stop()` (aus und entschärft), `is_armed()`.
+`on()` (wirft `SafetyViolation`, wenn nicht scharf), `off()` (normales Ausschalten, bleibt scharf; wirft `HardwareFault` der Art `stuck`, wenn das Ausschalten selbst scheitert, der Rührer dreht dann womöglich weiter), `is_on()`, `safe_stop()` (aus und entschärft, wirft nie; scheitert das Ausschalten, meldet `check()` danach `stuck`), `is_armed()`.
 
 ### Farbsensor (`ColourSensor`)
 
@@ -273,13 +287,14 @@ Bei genau `mixing.first_mix_ml` im Becher zeigen beide Modi dieselbe Farbe. Ausw
 
 | Aufruf bei klemmendem Ausgang | Verhalten |
 |---|---|
-| `stirrer.off()` | wirft `HardwareFault` (`io`); `is_on()` ist danach `False`, obwohl der Rührer dreht |
-| `stirrer.on()` | wirft `HardwareFault` (`io`) |
-| `pumps.run(...)` mit Klemmen während des Laufs | wirft am Ende `HardwareFault` (`io`) statt ein `PumpRun` zu liefern; die Pumpe läuft weiter |
-| `pumps.run(...)` bei bereits klemmendem Ausgang | wirft `HardwareFault` (`io`), nichts läuft an |
+| `stirrer.off()` | wirft `HardwareFault` (`stuck`); `is_on()` ist danach `False`, obwohl der Rührer dreht |
+| `stirrer.on()` | wirft `HardwareFault` (`stuck`): Das Rückschalten nach dem gescheiterten Einschalten scheitert ebenfalls |
+| `pumps.run(...)` mit Klemmen während des Laufs | wirft am Ende `HardwareFault` (`stuck`) statt ein `PumpRun` zu liefern; die Pumpe läuft weiter |
+| `pumps.run(...)` bei bereits klemmendem Ausgang | wirft `HardwareFault` (`stuck`), nichts läuft an; der Treiber kann «aus» aber nicht bestätigen |
 | `safe_stop()` | wirft nie, entschärft, kann aber nicht abschalten |
-| `check()` nach einem gescheiterten Abschalten | meldet `io` mit dem Text des echten Treibers: `... could not be switched off, the hardware cut-off must be used` |
-| `initialise()` | wirft `HardwareFault`, der Aktor bleibt entschärft, bis `free_output` und ein neues `initialise()` folgen |
+| `check()` nach einem gescheiterten Abschalten | meldet `stuck` mit dem Text des echten Treibers: `... could not be switched off, the hardware cut-off must be used` |
+| `check()` bei klemmendem Ausgang ohne gescheitertes Abschalten | meldet `io` (`the output does not respond`) |
+| `initialise()` | wirft `HardwareFault`, der Aktor bleibt entschärft, bis `free_output` und ein neues `initialise()` folgen. Art `stuck`, wenn der Aktor an sein könnte (Lauf im Gang, Rührer ein, früheres Abschalten gescheitert), sonst `io` |
 
 `hw.world.stirrer_turning()` und `hw.world.pump_flowing()` zeigen, was physisch läuft. Eine nur ausgefallene Komponente (`inject_fault`) verhält sich wie bisher: `stirrer.off()` wirft dort nicht.
 
@@ -290,7 +305,7 @@ Bei genau `mixing.first_mix_ml` im Becher zeigen beide Modi dieselbe Farbe. Ausw
 | Aufruf | Wirkung |
 |---|---|
 | `hw.world.press_estop()` / `release_estop()` | Not-Aus drücken und entriegeln |
-| `hw.world.inject_fault(Component.SENSOR, FaultKind.MISSING)` | Komponente fällt aus (`MISSING`, `TIMEOUT`, `IO`); `clear_fault(component)` hebt es auf |
+| `hw.world.inject_fault(Component.SENSOR, FaultKind.MISSING)` | Komponente fällt aus (`MISSING`, `TIMEOUT`, `IO`; `STUCK` wird abgelehnt, siehe `jam_output`); `clear_fault(component)` hebt es auf |
 | `hw.world.jam_output(Component.STIRRER)` oder `Component.PUMPS` | Ausgang lässt sich nicht mehr schalten (siehe unten); `free_output(component)` hebt es auf, `output_jammed(component)` fragt es ab |
 | `hw.clock.call_later(sekunden, funktion)` | Ereignis zu einem späteren virtuellen Zeitpunkt, zum Beispiel Not-Aus mitten in einer Dosierung |
 | `hw.clock.advance(sekunden)` | Zeit vergehen lassen |
