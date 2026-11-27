@@ -269,6 +269,20 @@ Alle simulierten Komponenten lesen und schreiben eine gemeinsame virtuelle Welt 
 
 Bei genau `mixing.first_mix_ml` im Becher zeigen beide Modi dieselbe Farbe. Auswahl: `SimConfig(optics="path")` beim Erzeugen, oder die Umgebungsvariable `KLEX_SIM_OPTICS=path` für alles, was das Gerät ohne eigene `SimConfig` erzeugt (`create_hardware`, `create_sim_hardware(settings)`). Eine ausdrücklich übergebene `SimConfig` hat Vorrang. So läuft eine ganze Testsuite im anderen Modus: `KLEX_SIM_OPTICS=path uv run pytest`. `hw.world.config.optics` nennt den aktiven Modus. Ein Mischmodell, das nur Anteile kennt, kann den Modus `path` nicht richtig beschreiben; Tests, die Aufhellung durch Wasser voraussetzen, gelten nur für `shares`.
 
+**Ausgang lässt sich nicht abschalten.** `hw.world.jam_output(...)` stellt den schlimmsten Fall der echten Treiber nach (toter Bus, klemmender Schalter): Der Ausgang bleibt, wie er ist, was auch immer die Software befiehlt. Eine laufende Pumpe läuft über ihre Laufzeit hinaus weiter, ein drehender Rührer dreht weiter. Nur der Not-Aus stoppt sie, weil er die Versorgung trennt; nach dem Entriegeln laufen sie wieder an, solange der Ausgang klemmt. Das Verhalten der simulierten Treiber entspricht dem der echten:
+
+| Aufruf bei klemmendem Ausgang | Verhalten |
+|---|---|
+| `stirrer.off()` | wirft `HardwareFault` (`io`); `is_on()` ist danach `False`, obwohl der Rührer dreht |
+| `stirrer.on()` | wirft `HardwareFault` (`io`) |
+| `pumps.run(...)` mit Klemmen während des Laufs | wirft am Ende `HardwareFault` (`io`) statt ein `PumpRun` zu liefern; die Pumpe läuft weiter |
+| `pumps.run(...)` bei bereits klemmendem Ausgang | wirft `HardwareFault` (`io`), nichts läuft an |
+| `safe_stop()` | wirft nie, entschärft, kann aber nicht abschalten |
+| `check()` nach einem gescheiterten Abschalten | meldet `io` mit dem Text des echten Treibers: `... could not be switched off, the hardware cut-off must be used` |
+| `initialise()` | wirft `HardwareFault`, der Aktor bleibt entschärft, bis `free_output` und ein neues `initialise()` folgen |
+
+`hw.world.stirrer_turning()` und `hw.world.pump_flowing()` zeigen, was physisch läuft. Eine nur ausgefallene Komponente (`inject_fault`) verhält sich wie bisher: `stirrer.off()` wirft dort nicht.
+
 **Zeit.** Standard ist virtuelle Zeit: Sie läuft nur, wenn jemand `hw.clock.sleep` aufruft, und dann sofort. `KLEX_SIM_SPEED=1` (oder `SimConfig(speed=1.0)`) koppelt sie an die Echtzeit, `10` läuft zehnmal schneller. Das ist für das Dashboard gegen den Simulator gedacht. Mit einem Faktor kann die virtuelle Zeit auf einem ausgelasteten Rechner hinter der Echtzeit zurückbleiben; Mengen und Dauern bleiben trotzdem exakt.
 
 **Steuerung der Welt in Tests**
@@ -277,6 +291,7 @@ Bei genau `mixing.first_mix_ml` im Becher zeigen beide Modi dieselbe Farbe. Ausw
 |---|---|
 | `hw.world.press_estop()` / `release_estop()` | Not-Aus drücken und entriegeln |
 | `hw.world.inject_fault(Component.SENSOR, FaultKind.MISSING)` | Komponente fällt aus (`MISSING`, `TIMEOUT`, `IO`); `clear_fault(component)` hebt es auf |
+| `hw.world.jam_output(Component.STIRRER)` oder `Component.PUMPS` | Ausgang lässt sich nicht mehr schalten (siehe unten); `free_output(component)` hebt es auf, `output_jammed(component)` fragt es ab |
 | `hw.clock.call_later(sekunden, funktion)` | Ereignis zu einem späteren virtuellen Zeitpunkt, zum Beispiel Not-Aus mitten in einer Dosierung |
 | `hw.clock.advance(sekunden)` | Zeit vergehen lassen |
 | `hw.world.empty_cup()` | neuer, leerer Becher (Becherwechsel, F52) |
@@ -310,7 +325,42 @@ Besitzer: S1, eingefroren.
 | `delta_e_2000_many(a, b) -> ndarray` | dasselbe für Felder der Form (..., 3) |
 | `srgb_to_lab`, `lab_to_srgb`, `adapt_d50_to_d65` | Umrechnungen für Felder |
 
-**Referenzkarte** (`klex.color.reference`): `ReferenceCard(name, rows, columns, patches)` mit `Patch(name, lab)`, Felder zeilenweise von links oben. `load_reference_card(settings)` lädt `data/referenzkarte.json` (Format von `ReferenceCard.to_dict()`), sonst die Nennwerte des ColorChecker Classic (`default_card()`). `card.cell_box(index, breite, höhe)` gibt den Bildausschnitt eines Felds, wenn die Karte das Bild füllt. Kamera und Sensor werden gegen dieselbe Karte kalibriert (F11, F41).
+**Referenz** (`klex.color.reference`): `ReferenceCard` mit `Patch(name, lab)`, Felder zeilenweise von links oben. `load_reference_card(settings)` lädt `data/referenzkarte.json`, sonst die Nennwerte des ColorChecker Classic (`default_card()`). Kamera und Sensor werden gegen dieselbe Referenz kalibriert (F11, F41).
+
+| Element | Bedeutung |
+|---|---|
+| `name`, `rows`, `columns` | Bezeichnung und Raster |
+| `patches` | die Felder **am Arbeitsweisspunkt D65**. Nur diese Werte verwendet die übrige Software (`card.labs()` als Feld (n, 3)). |
+| `illuminant` | Lichtart, für die der Hersteller die Werte angibt: `"D65"` (Standard) oder `"D50"` |
+| `observer` | Beobachter der Herstellerwerte: `"2"` (Standard) oder `"10"` |
+| `stated_patches` | die Herstellerwerte, falls sie nicht für D65 gelten, sonst `None` |
+| `stated_for` | Text für Dokumente und Dashboard, zum Beispiel `"D50, 10°"` |
+| `observer_matches` | `False`, wenn die Werte für den 10-Grad-Beobachter angegeben sind |
+| `is_list` | `True` bei einer einfachen Liste einzelner Felder (`rows == 1`) statt einer Karte mit Raster |
+| `ReferenceCard.from_stated(name, rows, columns, stated, illuminant, observer)` | baut die Referenz aus den Werten, wie der Hersteller sie angibt |
+| `to_dict()` / `from_dict()`, `save(path)` / `load(path)` | Dateiformat |
+| `cell_box(index, breite, höhe)` | Bildausschnitt eines Felds, wenn die Karte das Bild füllt. Wirft `ValueError` bei einer Liste (`is_list`), denn eine Liste hat keine Anordnung. |
+
+Lichtart und Beobachter:
+
+- **D50** wird beim Lesen der Datei einmal nach D65 umgerechnet (Bradford, wie `adapt_d50_to_d65`). Die Datei behält die Herstellerwerte: Lesen und Schreiben rechnet nie doppelt um. Direkt im Konstruktor sind D50-Werte nicht erlaubt (`ValueError`), dafür ist `from_stated` da.
+- **10 Grad** lässt sich ohne die Spektren der Felder nicht exakt auf 2 Grad umrechnen. Die Werte werden angenommen und **nicht** umgerechnet; bei D50 wird nur der Weisspunkt angepasst (mit den Weisspunkten des 10-Grad-Beobachters). `observer` und `observer_matches` legen das offen, damit Dokumente und Dashboard sagen können, dass die Referenz für 10 Grad angegeben ist. Jedes Delta E gegen eine solche Referenz enthält diesen Unterschied.
+- Andere Lichtarten oder Beobachter werden mit `ValueError` abgelehnt.
+
+Dateiformat von `data/referenzkarte.json`. `illuminant` und `observer` dürfen fehlen, dann gelten D65 und 2 Grad; ältere Dateien bleiben gültig:
+
+```json
+{
+  "name": "Farbkarte XY",
+  "rows": 4,
+  "columns": 6,
+  "illuminant": "D50",
+  "observer": "2",
+  "patches": [{"name": "dark skin", "lab": [37.99, 13.56, 14.06]}]
+}
+```
+
+Eine Liste einzelner Farbfelder hat `"rows": 1` und `"columns"` gleich der Anzahl Felder.
 
 ## 5. Mischmodell (`klex.color.model`)
 
