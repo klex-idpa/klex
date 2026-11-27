@@ -77,6 +77,11 @@ class SimPumpBank(_SimDevice):
         with self.world.lock:
             # Disarmed first: a pump bank that fails to initialise stays off.
             self._armed = False
+            # A run in progress ends here, as with the real pump bank. Without
+            # this its caller would get back a full, completed run for a pump
+            # that was switched off halfway.
+            if self._cancel is not None:
+                self._cancel.set()
             self.world.set_pump_signal(None)
             super().initialise()
             self._armed = True
@@ -88,7 +93,10 @@ class SimPumpBank(_SimDevice):
         return self._running
 
     def run(self, channel: int, seconds: float) -> PumpRun:
-        if not isinstance(channel, int) or not 0 <= channel < N_CHANNELS:
+        # bool is an int in Python; the real pump bank refuses it as well.
+        if not isinstance(channel, int) or isinstance(channel, bool):
+            raise ValueError(f"unknown pump channel: {channel!r}")
+        if not 0 <= channel < N_CHANNELS:
             raise ValueError(f"unknown pump channel: {channel!r}")
         if not 0 <= seconds <= self.world.settings.dosing.max_run_s:
             raise ValueError(f"pump run time out of range: {seconds!r} s")

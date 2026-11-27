@@ -40,17 +40,6 @@ def lab_to_xyz(lab: ArrayLike) -> np.ndarray:
     return np.asarray(colour.Lab_to_XYZ(np.asarray(lab, dtype=float), illuminant=WHITE_XY))
 
 
-def linear_srgb_to_lab(rgb: ArrayLike) -> np.ndarray:
-    """Linear-light sRGB (no transfer curve) to CIELAB."""
-    xyz = colour.sRGB_to_XYZ(
-        np.asarray(rgb, dtype=float),
-        illuminant=WHITE_XY,
-        chromatic_adaptation_transform=None,
-        apply_cctf_decoding=False,
-    )
-    return xyz_to_lab(xyz)
-
-
 def lab_to_linear_srgb(lab: ArrayLike) -> np.ndarray:
     """CIELAB to linear-light sRGB. Not clipped: out-of-gamut colours leave 0 to 1."""
     return np.asarray(
