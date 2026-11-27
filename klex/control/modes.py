@@ -76,6 +76,38 @@ class ModesMixin(MixingMixin):
                 source = "manual"
             self._launch(lambda: self._job_data_point(session, additions, source, planned))
 
+    def measure_cup(self, extra_stir_s: float = 0.0) -> None:
+        """Measure what is in the cup again, without adding anything (T05, T09).
+
+        With ``extra_stir_s`` above 0 the cup is stirred that long and left to
+        settle first. The result is in ``status.last_measurement`` and
+        ``status.last_channels``. Nothing is stored: the cup content has not
+        changed, so it would only be a duplicate data point.
+        """
+        try:
+            stir_s = float(extra_stir_s)
+        except (TypeError, ValueError):
+            raise CommandError("Die Rührzeit ist keine Zahl.") from None
+        if not 0.0 <= stir_s <= self.settings.mixing.max_total_time_s:
+            raise CommandError("Die Rührzeit ist ungültig.")
+        with self._command(Command.MEASURE_CUP):
+            self._launch(lambda: self._job_measure_cup(stir_s))
+
+    def _job_measure_cup(self, stir_s: float) -> None:
+        self._precheck(*ACTUATOR_PARTS)
+        if stir_s > 0:
+            # F03 has no way from Leerlauf to Rühren, and none is added for
+            # this: the flow passes through Dosieren with nothing to dose.
+            self._set_state(State.DOSE)
+            self._stir(stir_s)
+        reading = self._measure()
+        measured = self.calibrator.to_lab(reading, self._sensor_cal)
+        channels = self._channels(reading)
+        with self._lock:
+            self._last_measurement = measured
+            self._last_channels = channels
+            self._machine.to(State.IDLE)
+
     def confirm_cup_change(self) -> None:
         """The user has put a fresh, empty cup in place (F51, F52)."""
         with self._command(Command.CONFIRM_CUP_CHANGE):
@@ -139,8 +171,7 @@ class ModesMixin(MixingMixin):
         reading, measured = self._dose_stir_measure(additions)
         with self._lock:
             cup = self._cup
-            calibration = self._sensor_cal
-        channels = tuple(float(v) for v in self.calibrator.normalise(reading, calibration))
+        channels = self._channels(reading)
         self.db.add_data_point(
             DataPoint(cup, measured, channels),
             session.series,
@@ -151,6 +182,7 @@ class ModesMixin(MixingMixin):
             session.points_in_cup += 1
             session.points_total += 1
             self._last_measurement = measured
+            self._last_channels = channels
             self._machine.to(State.IDLE)
             if planned:
                 session.step += 1

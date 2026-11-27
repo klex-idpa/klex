@@ -62,7 +62,7 @@ class MixingMixin(Core):
             self._mode = Mode.MIX
             calibration = self._camera_cal
         self._set_state(State.CAPTURE)
-        frame = self.hw.camera.capture()
+        frame = self._capture_frame()
         self._checkpoint()
         colours = self.vision.dominant_colours(frame, calibration)
         with self._lock:
@@ -136,8 +136,10 @@ class MixingMixin(Core):
             reading, measured = self._dose_stir_measure(additions)
             round_s = clock.now() - round_started
             delta_e = measured.delta_e(target)  # F42
+            channels = self._channels(reading)
             with self._lock:
                 self._round_measured = self._last_measurement = measured
+                self._last_channels = channels
                 self._round_delta = self._last_delta_e = delta_e
             self._set_state(State.EVALUATE)
 
@@ -181,7 +183,6 @@ class MixingMixin(Core):
             )
             # Every measured round also feeds the model (risk table, chapter 7.3).
             # Series and source tell these points apart from capture-mode ones.
-            channels = tuple(float(v) for v in self.calibrator.normalise(reading, self._sensor_cal))
             self.db.add_data_point(
                 DataPoint(info.cup_ml, measured, channels),
                 f"run-{run_id}",

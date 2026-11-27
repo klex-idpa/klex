@@ -82,7 +82,8 @@ def test_second_pump_is_refused_from_another_thread():
     first = threading.Thread(target=lambda: results.append(hw.pumps.run(0, 10.0)))
     first.start()
     while hw.pumps.running() is None:
-        pass
+        # A pump thread that died must fail the test, not hang it.
+        assert first.is_alive()
     with pytest.raises(SafetyViolation):
         hw.pumps.run(1, 1.0)
     first.join(timeout=5)
