@@ -205,19 +205,86 @@ class SelftestSettings:
 
 @dataclass(frozen=True)
 class WiringSettings:
-    """Bus addresses and pins of the real device (chapter 4.3). Owned by S6."""
+    """Bus addresses, pins and signal values of the real device (chapter 4.3).
+
+    Owned by S6. GPIO numbers are BCM numbers. Everything here is an
+    assumption until the wiring plan is final; ``docs/installation.md`` lists
+    what has to be confirmed at the device.
+    """
 
     i2c_bus: int = 1
+
+    # PCA9685 (NXP data sheet rev. 4) driving the DFR0523 pumps.
     pca9685_address: int = 0x40
+    pca9685_oscillator_hz: int = 25_000_000
     pump_pwm_channels: tuple[int, ...] = (0, 1, 2, 3, 4)
+    # DFRobot drives the pump with the Arduino servo library: 50 frames per second.
+    pump_frame_hz: float = 50.0
+    # 500 us is full speed forward, 2500 us full speed in reverse. A pump whose
+    # tube is laid in the other way round gets 2500 here.
+    pump_run_pulse_us: tuple[int, ...] = (500, 500, 500, 500, 500)
+    # DFR0523 stops between 1400 and 1600 us. The trim shifts the stop pulse of
+    # one channel if its pump creeps, the PCA9685 oscillator is not exact.
+    pump_stop_pulse_us: int = 1500
+    pump_stop_trim_us: tuple[int, ...] = (0, 0, 0, 0, 0)
+    # After a run the stop pulse is held this long, then the output goes fully
+    # off. 0 skips the stop pulse.
+    pump_stop_hold_s: float = 0.2
+
+    # AS7341 (ams data sheet DS000504 v3-00).
     as7341_address: int = 0x39
+
+    # Stirrer: a switched output for a MOSFET or relay (F33). "gpio" uses
+    # stirrer_gpio, "pca9685" uses stirrer_pca_channel at full duty.
+    stirrer_output: str = "gpio"
     stirrer_gpio: int = 17
+    stirrer_pca_channel: int = 15
+    stirrer_active_high: bool = True
+
+    # Emergency stop signal contact (F60): normally closed to GND with the
+    # internal pull-up, so a pressed button and a broken wire both read high.
     estop_gpio: int = 27
+    estop_pressed_is_high: bool = True
+    estop_pull_up: bool = True
+    estop_poll_s: float = 0.01
+    estop_debounce_samples: int = 3
+
+    # Status display (F04). The exact part is not known; ST7789, 240 x 240.
+    display_controller: str = "st7789"
+    display_width: int = 240
+    display_height: int = 240
+    display_rotation: int = 0  # 0, 90, 180 or 270, turned in software
+    display_x_offset: int = 0
+    display_y_offset: int = 0
+    display_invert: bool = True  # IPS panels need the inversion command
     display_spi_bus: int = 0
     display_spi_device: int = 0
+    display_spi_mode: int = 0  # boards without a CS pin need mode 3
+    display_spi_hz: int = 16_000_000
     display_dc_gpio: int = 25
     display_reset_gpio: int = 24
     display_backlight_gpio: int = 18
+    display_backlight_active_high: bool = True
+
+    # Camera Module 3 (IMX708). The tuning file is loaded and its adaptive
+    # parts are switched off (F10).
+    camera_index: int = 0
+    camera_tuning_file: str = "imx708.json"
+
+    def __post_init__(self) -> None:
+        if self.stirrer_output not in ("gpio", "pca9685"):
+            raise ConfigError("wiring.stirrer_output must be 'gpio' or 'pca9685'")
+        if self.display_controller != "st7789":
+            raise ConfigError("wiring.display_controller: only 'st7789' is supported")
+        if self.display_rotation not in (0, 90, 180, 270):
+            raise ConfigError("wiring.display_rotation must be 0, 90, 180 or 270")
+        for name in ("pump_run_pulse_us", "pump_stop_trim_us"):
+            if len(getattr(self, name)) != N_CHANNELS:
+                raise ConfigError(f"wiring.{name} must list exactly {N_CHANNELS} entries")
+        if self.stirrer_output == "pca9685" and self.stirrer_pca_channel in self.pump_pwm_channels:
+            raise ConfigError("wiring.stirrer_pca_channel is already used by a pump")
+        if len(set(self.pump_pwm_channels)) != len(self.pump_pwm_channels):
+            raise ConfigError("wiring.pump_pwm_channels must not repeat a channel")
 
 
 @dataclass(frozen=True)
