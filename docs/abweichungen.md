@@ -215,7 +215,7 @@ Drei Stufen: **Simulation** = gebaut und in Simulation getestet. **wartet** = ge
 | F60 | Muss | wartet | Trennung der Versorgung ist Hardware; Meldekontakt A19, Treiber gegen Nachbildung getestet |
 | F61 | Muss | Simulation | T11 |
 | F62 | Muss | Simulation | T11 |
-| F63 | Muss | Simulation | T12, A17, A18 |
+| F63 | Muss | Simulation | T12, A17, A18. Ein Ausgang, der sich nicht abschalten lässt, kann im Simulator nachgestellt werden; wie die Steuerung darauf reagiert, wird gerade geändert (Abbruch, Aufforderung zum Not-Aus) |
 
 ### Gehäuse und Mechanik
 
