@@ -510,7 +510,7 @@ colours = vision.dominant_colours(frame, calibration)  # F12
 |---|---|
 | `calibrate(frame, card) -> CameraCalibration` | Korrektur aus einem Bild einer Referenzkarte mit Raster. Wirft `CalibrationError` (ein `ValueError`), wenn die Karte nicht auswertbar ist (Gründe siehe unten). Für einzelne Farbfelder (Farbfächer) siehe «Kalibrierung aus Einzelfeldern». |
 | `to_lab(pixels, calibration) -> ndarray` | Kamera-RGB (`uint8`, Form (..., 3)) nach CIELAB, gleiche Form. Ohne Ausgleich des Randabfalls, weil die Bildpunkte keinen Ort haben. |
-| `dominant_colours(frame, calibration) -> list[DominantColour]` | drei bis fünf dominante Farben des Gegenstands, ohne den Boden der Fotobox. Weniger, wenn der Gegenstand nicht so viele verschiedene Farben hat. **Leere Liste, wenn kein Gegenstand in der Box liegt.** |
+| `dominant_colours(frame, calibration) -> list[DominantColour]` | die dominanten Farben des Gegenstands, ohne den Boden der Fotobox: so viele, wie der Gegenstand hat, höchstens `vision.max_colours` (5). Ein einfarbiger Gegenstand ergibt eine Farbe. **Leere Liste, wenn kein Gegenstand in der Box liegt.** |
 
 `DominantColour`: `lab`, `share` (Anteil an den Bildpunkten **des Gegenstands**, 0 bis 1; die Summe ist 1 abzüglich verworfener Kleinstflächen).
 
@@ -586,6 +586,7 @@ Ablauf: Karte in die Fotobox, ein Bild, `calibrate`.
 | `not_flat` | Feld ist nicht einfarbig (Streuung über `vision.patch_max_std`): Karte oder Farbfeld liegt nicht am eingestellten Ort. Weissbild: Box nicht leer oder ungleichmässig beleuchtet. | Nummer, beim Weissbild `None` |
 | `too_few_patches` | zu wenige brauchbare Felder (überbelichtete ab `vision.saturation_level` zählen nicht), oder die Felder liegen farblich zu nah beieinander (zum Beispiel nur Grautöne) | `None` |
 | `residual_too_high` | mittlere Restabweichung über `vision.max_calibration_delta_e` (5.0): falsche oder verdrehte Karte, leere Box, falsche Sollwerte | `None` |
+| `no_layout` | die Referenz ist eine Liste einzelner Felder (`card.is_list`) und hat kein Raster: `calibrate`, `calibration_report`, `compare_forms(frame, card)`, `patch_colours` und die Wiederholbarkeit mit Kartenbild lehnen sie ab. Stattdessen die Kalibrierung aus Einzelfeldern verwenden. | `None` |
 
 Mindestzahl brauchbarer Felder für die Matrix 3×3: 8 mit Karte (Randabfall wird mitbestimmt), 7 mit Einzelfeldern. Regel: doppelt so viele Gleichungen wie Unbekannte.
 
@@ -636,7 +637,7 @@ db.save_calibration(CalibrationKind.CAMERA, report.calibration.to_dict(), at=hw.
 
 Im Simulator: Der Boden der leeren Box ist ohne Weissbild in der Ecke um L 4 dunkler als in der Mitte, mit Weissbild um weniger als 0.1. Die Restabweichung auf ausgelassenen Feldern ist in beiden Fällen 0.57 (gleich wie mit Karte), ein Gegenstand mit drei Farben kommt in beiden Fällen innerhalb Delta E 2 zurück. Ein Bild der leeren Box genügt als Weissbild, solange der Boden sauber und gleichmässig hell ist; sonst ein weisses Blatt einlegen. `vision.correct_falloff = false` schaltet den Ausgleich ganz ab.
 
-**Referenzdaten.** `add_patch` braucht nur Name und CIELAB-Wert, also `Patch(name, lab)` aus `klex.color.reference`. Eine Liste beliebiger benannter Farben lässt sich schon heute als `ReferenceCard` mit `rows = 1` und `columns = Anzahl` in `data/referenzkarte.json` ablegen. Die Werte müssen auf der kleX-Skala stehen (D65, 2 Grad); Lichtart und Beobachter der Herstellerangabe speichert `ReferenceCard` noch nicht.
+**Referenzdaten.** `add_patch` braucht nur Name und CIELAB-Wert, also `Patch(name, lab)` aus `klex.color.reference`. Die Kalibrierung aus Einzelfeldern nimmt Felder aus beiden Arten von Referenz an: aus einer Liste (`card.is_list`, zum Beispiel ein Farbfächer) und aus einer Karte mit Raster, deren Felder einzeln aufgelegt werden. Die Kalibrierung mit einem Kartenbild nimmt nur eine Karte mit Raster an; eine Liste lehnt sie mit `reason = "no_layout"` ab, weil sie sonst als Karte mit einer Zeile gelesen würde. Die Werte stehen auf der kleX-Skala (siehe Kapitel 4).
 
 **Für die Steuerung (S4):** Beginn `vision.start_patch_calibration(name)`, pro Aufnahme `add_patch` (Fehler mit `reason` an den Benutzer, nächstes Feld erst nach Erfolg), freiwillig `set_flat`, Abschluss `finish()` sobald `can_finish`, speichern wie bisher. Die Kalibrierung mit einem Kartenbild (`calibrate`) bleibt daneben bestehen.
 
@@ -647,7 +648,7 @@ Im Simulator: Der Boden der leeren Box ist ohne Weissbild in der Ecke um L 4 dun
 3. **Gruppieren.** k-means in CIELAB mit `max_colours + vision.extra_clusters` Gruppen (fester Startwert, gleiches Bild ergibt gleiches Ergebnis). Gruppen, die näher als `vision.merge_delta_e` (5.0, gleich dem Grenzwert der Mischung) beieinander liegen, werden zusammengelegt, immer das nächste Paar zuerst. Gruppen unter `vision.min_share` (3 %) fallen weg, höchstens `vision.max_colours` bleiben.
 4. **Reihenfolge.** Grösster Anteil zuerst. Farben, deren Anteile sich um weniger als `vision.share_tie` (0.02) unterscheiden, werden nach Helligkeit geordnet (hellere zuerst), damit das Rauschen sie zwischen zwei Aufnahmen nicht vertauscht.
 
-Grenzen: Ein Teil des Gegenstands in der Farbe des Bodens wird nicht erkannt. `vision.min_colours` wird nicht erzwungen: Ein einfarbiger Gegenstand ergibt eine Farbe. Schatten des Gegenstands auf dem Boden kennt der Simulator nicht; ob sie am Gerät als eigene graue Farbe erscheinen, ist dort zu prüfen.
+Grenzen: Ein Teil des Gegenstands in der Farbe des Bodens wird nicht erkannt. F12 nennt drei bis fünf Farben; umgesetzt ist die obere Grenze. Eine untere gibt es nicht (die Einstellung `vision.min_colours` ist entfernt): Ein Gegenstand mit weniger als drei Farben liefert so viele, wie er hat, statt aufgeteilter Scheinfarben. Schatten des Gegenstands auf dem Boden kennt der Simulator nicht; ob sie am Gerät als eigene graue Farbe erscheinen, ist dort zu prüfen.
 
 ### Wiederholbarkeit (F14, T04)
 
