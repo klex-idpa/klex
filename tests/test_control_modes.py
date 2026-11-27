@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 
 import numpy as np
 import pytest
@@ -10,8 +11,18 @@ from controlkit import FAR_TARGET, RECIPE, Rigs, ScriptedOptimizer
 from klex.api.db import CalibrationKind, Database, EventKind, RunMode
 from klex.color import Lab, default_card, total_ml
 from klex.color.training import collection_plan
-from klex.control import Command, CommandError, EndReason, Mode, Prompt, State
+from klex.control import (
+    END_REASON_TEXT,
+    PROMPT_TEXT,
+    Command,
+    CommandError,
+    EndReason,
+    Mode,
+    Prompt,
+    State,
+)
 from klex.control.demo import main as demo_main
+from klex.control.texts import COMMAND_TEXT, card_problem, model_fitted
 from klex.hal import PumpCalibration
 from klex.hal.sim import CardScene, ObjectScene
 
@@ -511,3 +522,91 @@ def test_demo_runs_a_complete_mixing_run(capsys):
     for state in ("Rezept", "Dosieren", "Rühren", "Messen", "Bewerten", "Fertig"):
         assert f"[{state}]" in out
     assert "Durchgang 1/6" in out and "Ende:" in out
+
+
+# Texts: everything the user reads is German -------------------------------------
+
+ENGLISH = re.compile(
+    r"\b(patch|the|is|not|are|needed|there|at least|data points|expected|only|card|flat)\b"
+    r"|_|[a-z]+-[a-z]+ [a-z]+ needs"
+)
+
+
+def assert_german(text: str) -> None:
+    assert text and not ENGLISH.search(text), text
+    assert "ß" not in text
+
+
+def test_every_command_has_a_german_name_for_refusals(rigs):
+    assert set(COMMAND_TEXT) == {command.value for command in Command}
+    rig = rigs.make()
+    c = rig.controller
+    for name in ("start_mix", "acknowledge", "measure_cup", "save_calibration", "reset"):
+        with pytest.raises(CommandError) as refused:
+            getattr(c, name)()
+        message = str(refused.value)
+        assert message == f"«{COMMAND_TEXT[name]}» ist im Zustand Leerlauf nicht möglich."
+        assert name not in message
+        assert_german(message)
+    for text in (*PROMPT_TEXT.values(), *END_REASON_TEXT.values(), *COMMAND_TEXT.values()):
+        assert_german(text)
+
+
+@pytest.mark.parametrize(
+    ("technical", "german"),
+    [
+        (
+            "patch 3 (orange) is not one flat colour: the card is not at the configured place",
+            "Die Referenzkarte ist nicht auswertbar: Farbfeld 3 ist nicht einfarbig, "
+            "die Karte liegt nicht am vorgesehenen Ort.",
+        ),
+        (
+            "patch 12 (x) covers only 4 pixels",
+            "Die Referenzkarte ist nicht auswertbar: Farbfeld 12 ist im Bild zu klein.",
+        ),
+        ("only 5 usable patches, the 'linear' correction needs 8", None),
+        ("mean residual Delta E 9.1 is above 5.0: this is not the reference card", None),
+        ("expected a uint8 RGB frame of shape (height, width, 3)", None),
+        ("some new reason nobody has mapped yet", "Die Referenzkarte ist nicht auswertbar."),
+    ],
+)
+def test_card_problems_are_explained_in_german(technical, german):
+    message = card_problem(technical)
+    assert message.startswith("Die Referenzkarte ist nicht auswertbar")
+    assert_german(message)
+    if german is not None:
+        assert message == german
+
+
+def test_messages_of_failed_calibration_and_training_are_german(rigs, tmp_path):
+    rig = rigs.make({"paths": {"data_dir": str(tmp_path)}}, factories=True)
+    c, world = rig.controller, rig.hw.world
+
+    c.start_camera_calibration()
+    for scene in (ObjectScene(), ObjectScene(((FAR_TARGET, 1.0),), 0.9)):
+        world.scene = scene
+        c.capture_camera_calibration()
+        status = rig.wait()
+        assert_german(status.message)
+        assert status.message.startswith("Die Referenzkarte ist nicht auswertbar: ")
+    # The technical text is kept, in the event log.
+    logged = [e for e in rig.db.list_events(kind=EventKind.INFO) if e.details]
+    assert len(logged) == 2 and all(e.details["error"] for e in logged)
+    assert all(e.message.startswith("Die Referenzkarte") for e in logged)
+    c.end_session()
+
+    c.start_data_capture(series="wenig")
+    for _ in range(3):
+        c.add_data_point()
+        rig.wait()
+    c.end_session()
+    c.retrain_model()
+    status = rig.wait(60.0)
+    assert status.message == (
+        "Das Modell wurde nicht neu erstellt: zu wenig Datenpunkte "
+        "(mindestens 10 nötig, vorhanden 3)."
+    )
+    assert model_fitted("absorption", 1.234) == (
+        "Modell neu erstellt: Absorptionsmodell, mittleres Delta E 1.2 auf den Prüfdaten"
+    )
+    assert "neuronales Netz" in model_fitted("neural-net", 2.0)

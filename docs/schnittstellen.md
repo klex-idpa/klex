@@ -718,7 +718,7 @@ Abbruch ist aus jedem Zustand erreichbar. Pumpen laufen nur in Dosieren, der Rü
 
 ### Befehle
 
-Jeder Befehl ist eine Methode des `Controller`, aus jedem Thread aufrufbar. Er prüft, ob er im Moment erlaubt ist, und kehrt sofort zurück; die Arbeit macht der Arbeits-Thread, das Ergebnis kommt über den Status. Ein nicht erlaubter oder ungültiger Befehl wirft `CommandError` mit deutschem Text für den Benutzer (Vorschlag für S5: HTTP 409 mit diesem Text). Die Namen stehen in `klex.control.Command` (Wert = Methodenname), die im Moment erlaubten in `status.allowed_commands`.
+Jeder Befehl ist eine Methode des `Controller`, aus jedem Thread aufrufbar. Er prüft, ob er im Moment erlaubt ist, und kehrt sofort zurück; die Arbeit macht der Arbeits-Thread, das Ergebnis kommt über den Status. Ein nicht erlaubter oder ungültiger Befehl wirft `CommandError` mit deutschem Text für den Benutzer (Vorschlag für S5: HTTP 409 mit diesem Text). Der Text nennt den Befehl mit seinem deutschen Namen, zum Beispiel «Mischen starten» ist im Zustand Leerlauf nicht möglich (`klex.control.texts.COMMAND_TEXT`, Schlüssel ist der Befehlsname). Die Namen stehen in `klex.control.Command` (Wert = Methodenname), die im Moment erlaubten in `status.allowed_commands`.
 
 **Mischbetrieb (F50)**
 
@@ -814,7 +814,7 @@ Vor jeder Zielfarbe wartet das Gerät auf `confirm_cup_change()`. `status.selfte
 | `stopping` | ein Halt ist angefordert und wird abgeschlossen |
 | `allowed_commands` | Tupel der jetzt erlaubten Befehle. Daraus schaltet das Dashboard seine Schaltflächen (Kapitel 4.2). `status.allows("start_mix")` fragt einen ab. |
 | `prompt` | worauf das Gerät wartet (`Prompt`): `cup_change`, `measuring_cup`, `enter_amount`, `place_card`, `sensor_dark`, `sensor_white`, `sensor_patch`. Deutscher Text: `klex.control.PROMPT_TEXT`. |
-| `message` | deutscher Hinweis zum letzten Befehl (nicht erreichbar, Fotobox leer, Karte nicht auswertbar), sonst `None` |
+| `message` | deutscher Hinweis zum letzten Befehl (nicht erreichbar, Fotobox leer, Karte nicht auswertbar, Modell neu erstellt oder nicht), sonst `None`. Immer deutsch: Technische englische Fehlertexte der Bildverarbeitung und des Trainings stehen nur im Ereignisprotokoll (`details["error"]`). |
 | `round`, `max_rounds` | Durchgang n von max im Mischvorgang |
 | `target`, `target_source` | Zielfarbe und Herkunft (`camera`, `hex`, `card:<Feld>`, ...) |
 | `candidates` | dominante Farben nach dem Erfassen (`DominantColour`) |
