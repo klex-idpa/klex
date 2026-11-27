@@ -67,11 +67,6 @@ def _calibration_summary(record: CalibrationRecord) -> dict[str, Any]:
     return summary
 
 
-def _stated(card: Any, name: str) -> str | None:
-    value = getattr(card, name, None)
-    return None if value is None or value == "" else str(value)
-
-
 def _pump_channel_dates(history: list[CalibrationRecord], channels: int) -> list[str | None]:
     """When each pump was calibrated last.
 
@@ -165,10 +160,14 @@ def create_app(controller: Controller) -> FastAPI:
             "heartbeat_interval_s": api.heartbeat_interval_s,
             "card": {
                 "name": controller.card.name,
-                # For which illuminant and observer the reference states its
-                # values, if the reference says so. None: not stated.
-                "illuminant": _stated(controller.card, "illuminant"),
-                "observer": _stated(controller.card, "observer"),
+                # What the manufacturer stated the values for. A reference
+                # for another observer is used unconverted; the dashboard says so.
+                "illuminant": controller.card.illuminant,
+                "observer": controller.card.observer,
+                "observer_matches": controller.card.observer_matches,
+                "stated_for": controller.card.stated_for,
+                # A plain list of single patches (colour fan) has no grid.
+                "is_list": controller.card.is_list,
                 "rows": controller.card.rows,
                 "columns": controller.card.columns,
                 "patches": [

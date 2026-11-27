@@ -60,6 +60,11 @@ class FaultBody(_Body):
     kind: FaultKind | None = None
 
 
+class JamBody(_Body):
+    component: Literal["pumps", "stirrer"]
+    jammed: StrictBool
+
+
 class AssistBody(_Body):
     enabled: StrictBool
 
@@ -101,6 +106,12 @@ class SimDesk:
             "object_colours": list(self._object),
             "under_sensor": self._patch,
             "under_sensor_name": patch,
+            # Outputs the driver can no longer switch off (worst case, F63).
+            "jammed": [
+                component.value
+                for component in (Component.PUMPS, Component.STIRRER)
+                if world.output_jammed(component)
+            ],
             "faults": {
                 component.value: kind.value
                 for component in Component
@@ -114,6 +125,8 @@ class SimDesk:
         self, kind: str, colours: list[str] | None = None, patch: int | None = None
     ) -> None:
         patches = self.controller.card.patches
+        if kind == "card" and self.controller.card.is_list:
+            raise ValueError("a plain list of patches cannot be laid out as a card")
         if kind == "patch":
             if patch is None or not 0 <= patch < len(patches):
                 raise ValueError("unknown patch")
@@ -160,7 +173,8 @@ class SimDesk:
             if self._scene != "object":
                 self.set_scene("object")
         elif command == "capture_camera_calibration":
-            self.set_scene("card")
+            if not self.controller.card.is_list:
+                self.set_scene("card")
         elif command == "capture_flat_frame":
             mishap, self.mishap = self.mishap == "flat", None
             self.set_scene("object" if mishap else "empty")
@@ -239,6 +253,15 @@ def create_sim_router(desk: SimDesk, changed) -> APIRouter:
             desk.world.clear_fault(body.component)
         else:
             desk.world.inject_fault(body.component, body.kind)
+        return done()
+
+    @router.post("/jam")
+    def jam(body: JamBody) -> dict[str, Any]:
+        component = Component(body.component)
+        if body.jammed:
+            desk.world.jam_output(component)
+        else:
+            desk.world.free_output(component)
         return done()
 
     @router.post("/mishap")

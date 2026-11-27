@@ -16,9 +16,10 @@ from klex.api import server
 from klex.api.app import STATIC_DIR, create_app
 from klex.api.commands import COMMANDS
 from klex.api.db import CalibrationKind, Database
+from klex.color.reference import ReferenceCard
 from klex.config import Settings
 from klex.control import Command, Controller, State
-from klex.hal.interfaces import Hardware
+from klex.hal.interfaces import Component, Hardware
 
 TARGET_HEX = "#b9a26a"
 
@@ -748,15 +749,34 @@ def test_the_way_of_a_camera_calibration_is_only_named_if_the_record_tells(rig, 
 
 def test_info_names_illuminant_and_observer_only_if_the_reference_states_them(rig, client):
     card = client.get("/api/info").json()["card"]
-    assert card["illuminant"] is None and card["observer"] is None
-    object.__setattr__(rig.controller.card, "illuminant", "D50")
-    object.__setattr__(rig.controller.card, "observer", 10)
-    try:
-        card = client.get("/api/info").json()["card"]
-        assert card["illuminant"] == "D50" and card["observer"] == "10"
-    finally:
-        object.__delattr__(rig.controller.card, "illuminant")
-        object.__delattr__(rig.controller.card, "observer")
+    assert card["illuminant"] == "D65" and card["observer"] == "2"
+    assert card["observer_matches"] is True and card["is_list"] is False
+    fan = ReferenceCard.from_stated(
+        "RAL K7", 1, 4, rig.controller.card.patches[:4], illuminant="D50", observer="10"
+    )
+    rig.controller.card = fan
+    card = client.get("/api/info").json()["card"]
+    assert card["observer_matches"] is False and card["stated_for"] == "D50, 10°"
+    assert card["is_list"] is True and len(card["patches"]) == 4
+    # A list has no layout: it cannot be laid into the box as a card.
+    assert client.post("/api/sim/scene", json={"kind": "card"}).status_code == 422
+    assert client.post("/api/sim/scene", json={"kind": "patch", "patch": 3}).status_code == 200
+
+
+def test_simulator_can_jam_an_output(rig, client):
+    assert client.get("/api/sim").json()["jammed"] == []
+    sim = client.post("/api/sim/jam", json={"component": "stirrer", "jammed": True}).json()
+    assert sim["jammed"] == ["stirrer"] and rig.hw.world.output_jammed(Component.STIRRER)
+    sim = client.post("/api/sim/jam", json={"component": "pumps", "jammed": True}).json()
+    assert sim["jammed"] == ["pumps", "stirrer"]
+    client.post("/api/sim/jam", json={"component": "stirrer", "jammed": False})
+    assert (
+        client.post("/api/sim/jam", json={"component": "pumps", "jammed": False}).json()["jammed"]
+        == []
+    )
+    assert (
+        client.post("/api/sim/jam", json={"component": "sensor", "jammed": True}).status_code == 422
+    )
 
 
 def test_without_the_helper_the_world_is_left_alone(rig, client):
@@ -785,7 +805,7 @@ def test_no_simulator_routes_on_a_device_that_is_not_simulated(rigs):
         with TestClient(create_app(controller)) as client:
             assert client.get("/api/info").json()["simulated"] is False
             assert client.get("/api/sim").status_code == 404
-            for path in ("estop", "scene", "cup", "sensor", "fault", "assist", "mishap"):
+            for path in ("estop", "scene", "cup", "sensor", "fault", "assist", "mishap", "jam"):
                 assert client.post(f"/api/sim/{path}", json={}).status_code in (404, 405)
             assert not any("/api/sim" in getattr(r, "path", "") for r in client.app.routes)
             assert command(client, "set_target", {"hex": TARGET_HEX}).status_code == 200
