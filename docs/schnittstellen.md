@@ -75,7 +75,7 @@ Abhängigkeiten laufen nur in eine Richtung: `api` (Webserver) nutzt `control`, 
 | `camera.repeat_delta_e` | 3.0 | F14, T04 |
 | `stirring.extra_stir_time_s` / `extra_stir_delta_e` | 10 s / 1.0 | T09 |
 | `model.repeat_mix_delta_e` | 3.0 | T17 |
-| `vision.min_colours` / `max_colours` | 3 / 5 | F12 |
+| `vision.max_colours` | 5 | F12 (obere Grenze; eine untere gibt es nicht) |
 | `model.train_fraction` | 0.8 | F20 |
 | `selftest.targets_per_run` | 3 | F52 |
 
@@ -1201,7 +1201,7 @@ Gebaut von S7. Führt die Tests aus Kapitel 8 mit Softwareteil durch und schreib
 uv run python -m klex.protokoll liste
 uv run python -m klex.protokoll T03 --wer "Name"
 uv run python -m klex.protokoll alle [--optik shares|path]
-uv run python -m klex.protokoll T12 --schritt sensor   # oder kamera, dashboard
+uv run python -m klex.protokoll T12 --schritt sensor   # oder kamera, dashboard, ausgang
 uv run python -m klex.protokoll T01            # leeres Formular
 uv run python -m klex.protokoll formulare
 ```
@@ -1217,6 +1217,10 @@ Rückgabewert 0, wenn jeder durchgeführte Test bestanden ist, sonst 1; 2 bei ei
 | `Entry` | `test`, `title`, `requirements`, `started_at`, `software` (Git-Commit), `operator`, `device`, `tables` (Messwerte), `facts`, `criteria` (je `text`, `passed`, `limit`, `setting`), `notes`, `result`, `duration_s`; `to_markdown()`, `to_dict()` |
 | `Result` | `bestanden`, `nicht bestanden`, `nicht durchgeführt` (Voraussetzung fehlt), `von Hand auszufüllen` (Formular) |
 | `Person` | die Person am Gerät: `do` (etwas tun, dann bestätigen), `now` (jetzt etwas tun, ohne Bestätigung), `read` (Zahl ablesen), `see` (Ja-Nein-Frage). `ConsolePerson` fragt auf der Konsole, `SimPerson` lässt den Simulator handeln und antworten |
+
+**T04 in zwei Varianten.** Ist die Referenz eine Liste (`card.is_list`, Farbfächer) oder wurde die gültige Kamerakalibrierung aus Einzelfeldern erstellt (Vermerk `single patches` der gespeicherten Kalibrierung), verlangt T04 `camera.repeat_patches` Felder nacheinander am Messort und wertet jede Aufnahme mit `vision.patch_colour` aus. Sonst bleibt es bei `klex.vision.repeatability` mit einem Bild der Rasterkarte. Beide ergeben denselben `RepeatabilityReport`. Die Vorbereitung des simulierten Geräts kalibriert die Kamera auf dem Weg, den `control.camera_calibration_default` nennt.
+
+**T12, Schritt `ausgang`.** Nur im Simulator: Während des Rührens klemmt der Ausgang des Rührers (`hw.world.jam_output(Component.STIRRER)`). Geprüft wird, was Abschnitt 12 unter «Ausgang lässt sich nicht abschalten» verspricht: Abbruch mit der Aufforderung zum Not-Aus in `status.alarm_text`, `reason_text` und auf dem Display, Quittieren abgelehnt, der Not-Aus hält den Rührer an, nach dem Freigeben gelingt das Quittieren. Am Gerät trägt der Schritt nur eine Bemerkung ein, weil sich ein echter Ausgang ohne Eingriff in die Verkabelung nicht festsetzen lässt.
 
 **Echtes Gerät.** Aufruf am Pi mit `.venv/bin/python -m klex.protokoll ...` (nicht `uv run`). Das Programm benutzt die Datenbank und die Kalibrierungen des Geräts. Der Dienst `klex` muss angehalten sein. Fehlt eine Kalibrierung oder das Modell, wird der Test als «nicht durchgeführt» eingetragen. Datenpunkte, die ein Test erzeugt (T05, T09, T15, T17 über die Datenerfassung, T07, T08, T11, T12, T14 als Durchgänge), bleiben in der Datenbank; ihre Serie beginnt mit der Test-ID oder `run-`.
 

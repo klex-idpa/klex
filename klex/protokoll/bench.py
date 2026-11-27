@@ -193,6 +193,18 @@ class Bench:
             raise NotRunnable("Voraussetzung fehlt: Kamerakalibrierung")
         return CameraCalibration.from_dict(record.data)
 
+    def camera_calibrated_from_patches(self) -> bool:
+        """Whether the reference is laid in patch by patch instead of as one card.
+
+        A list of patches (one row, as for a colour fan) has no grid a single
+        frame could show. With a grid card it depends on how the active
+        calibration was made, which its note in the database tells.
+        """
+        if self.controller.card.is_list:
+            return True
+        record = self.db.latest_calibration(CalibrationKind.CAMERA)
+        return record is not None and "single patches" in record.note
+
     def reachable_patch(self) -> tuple[Patch, Recipe]:
         """A patch of the reference card the model can mix, with its recipe."""
         if self._reachable is None:

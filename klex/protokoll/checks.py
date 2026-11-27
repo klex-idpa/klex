@@ -31,7 +31,12 @@ from klex.hal.sim import CardScene, ObjectScene
 from klex.protokoll.bench import Bench, NotRunnable
 from klex.protokoll.entry import Entry
 from klex.protokoll.web import Browser, Dashboard
-from klex.vision.repeatability import measure_repeatability
+from klex.vision.repeatability import (
+    PatchRepeatability,
+    RepeatabilityReport,
+    default_patches,
+    measure_repeatability,
+)
 
 LIMIT_REASONS = (
     EndReason.MAX_ROUNDS,
@@ -353,24 +358,75 @@ def t03(bench: Bench, e: Entry) -> None:
 # T04 -----------------------------------------------------------------------------
 
 
+def _lay_patch(lab: Lab) -> Callable[[object], None]:
+    """The simulated person lays one strip of the fan at the patch place."""
+    return lambda hw: setattr(hw.world, "scene", ObjectScene(((lab, 1.0),), coverage=0.3))
+
+
+def _repeat_single_patches(bench: Bench, calibration) -> RepeatabilityReport:
+    """T04 with a reference without a grid: one patch at a time at the patch place."""
+    c = bench.controller
+    camera = bench.settings.camera
+    card = c.card
+    results = []
+    chosen = default_patches(card, camera.repeat_patches)
+    for number, index in enumerate(chosen, start=1):
+        patch = card.patches[index]
+        bench.person.do(
+            f"Farbfeld «{patch.name}» in der Fotobox an den Messort legen (wie bei der "
+            f"Kalibrierung) und die Tür schliessen (Feld {number} von {len(chosen)}).",
+            act=_lay_patch(patch.lab),
+        )
+        # The camera is no actuator: it is read directly while the Controller idles.
+        labs = [
+            c.vision.patch_colour(bench.hw.camera.capture(), calibration)
+            for _ in range(camera.repeat_captures)
+        ]
+        values = np.array([lab.as_tuple() for lab in labs])
+        mean = Lab.from_array(values.mean(axis=0))
+        results.append(
+            PatchRepeatability(
+                index=index,
+                name=patch.name,
+                nominal=patch.lab,
+                captures=tuple(labs),
+                mean=mean,
+                spread_delta_e=_spread(labs),
+                deviation_delta_e=mean.delta_e(patch.lab),
+            )
+        )
+    return RepeatabilityReport(tuple(results), camera.repeat_captures, camera.repeat_delta_e)
+
+
 def t04(bench: Bench, e: Entry) -> None:
     c = bench.controller
     bench.require("camera")
     calibration = bench.camera_calibration()
-    bench.person.do(
-        "Referenzfarbkarte in die Fotobox legen (gleiche Lage wie bei der Kalibrierung) "
-        "und die Tür schliessen.",
-        act=lambda hw: setattr(hw.world, "scene", CardScene(c.card)),
-    )
-    # The camera is no actuator: it is read directly while the Controller idles.
-    report = measure_repeatability(
-        bench.hw.camera.capture, c.vision, calibration, c.card, bench.settings
-    )
-    bench.person.do(
-        "Referenzfarbkarte wieder entnehmen.",
-        act=lambda hw: setattr(hw.world, "scene", ObjectScene()),
-    )
-    e.table("Felder der Referenzkarte", report.rows())
+    if bench.camera_calibrated_from_patches():
+        way = "einzelne Farbfelder am Messort (Farbfächer)"
+        report = _repeat_single_patches(bench, calibration)
+        bench.person.do(
+            "Farbfeld wieder entnehmen.",
+            act=lambda hw: setattr(hw.world, "scene", ObjectScene()),
+        )
+    else:
+        way = "Referenzkarte mit Raster, ein Bild für alle Felder"
+        bench.person.do(
+            "Referenzfarbkarte in die Fotobox legen (gleiche Lage wie bei der Kalibrierung) "
+            "und die Tür schliessen.",
+            act=lambda hw: setattr(hw.world, "scene", CardScene(c.card)),
+        )
+        # The camera is no actuator: it is read directly while the Controller idles.
+        report = measure_repeatability(
+            bench.hw.camera.capture, c.vision, calibration, c.card, bench.settings
+        )
+        bench.person.do(
+            "Referenzfarbkarte wieder entnehmen.",
+            act=lambda hw: setattr(hw.world, "scene", ObjectScene()),
+        )
+    e.table("Felder der Referenz", report.rows())
+    e.fact("Referenz", f"{c.card.name}, {way}")
+    e.fact("Sollwerte angegeben für", c.card.stated_for)
     e.fact("Aufnahmen pro Feld", report.captures)
     e.fact("Mittlere Abweichung vom Sollwert", f"Delta E {report.mean_deviation_delta_e:.2f}")
     e.fact("Restabweichung der Kamerakalibrierung", f"Delta E {calibration.residual_delta_e:.2f}")
@@ -911,6 +967,84 @@ def _t12_dashboard(bench: Bench, e: Entry) -> None:
         bench.restart()
 
 
+def _t12_output(bench: Bench, e: Entry) -> None:
+    """A stirrer output that cannot be switched off any more (F60, F63)."""
+    where = "Rührer lässt sich nicht abschalten (nur Simulator)"
+    if not bench.simulated:
+        # A real output cannot be made to stick without tampering with the wiring.
+        e.note(
+            f"{where}: am Gerät nicht nachstellbar, ohne in die Verkabelung einzugreifen. "
+            "Geprüft im Simulator; die Anweisung zum Not-Aus steht in docs/bedienung.md."
+        )
+        return
+    c = bench.controller
+    bench.require("pump", "sensor", "model")
+    patch, _ = bench.reachable_patch()
+    stirrer = Component.STIRRER
+    bench.person.do("Leeren Becher einsetzen.", act=_empty_cup)
+    _prepare_mix(bench, patch.lab, f"card:{patch.name}")
+    bench.on_state(
+        State.STIR,
+        lambda: bench.person.now(
+            "Das Relais des Rührers klemmt.",
+            act=lambda hw: hw.world.jam_output(stirrer),
+            delay_s=1.0,
+        ),
+    )
+    c.start_mix()
+    status = bench.wait()
+    alarm = status.alarm_text
+    e.fact(f"{where}: Anzeige", alarm)
+    alarmed = e.check(
+        f"{where}: Abbruch mit der Aufforderung, den Not-Aus zu drücken",
+        status.state is State.ABORT
+        and status.unsafe_actuators == (stirrer.value,)
+        and alarm is not None
+        and "Not-Aus drücken" in alarm
+        and status.reason_text == alarm,
+    )
+    if not alarmed:
+        bench.person.do("Relais wieder frei machen.", act=lambda hw: hw.world.free_output(stirrer))
+        return
+    shown = bench.person.see(
+        f"Zeigt das Statusdisplay «Abbruch» und «{alarm}»?",
+        truth=_display_shows(State.ABORT, alarm),
+    )
+    e.check(f"{where}: das Statusdisplay zeigt dieselbe Aufforderung", shown)
+    refused = None
+    try:
+        c.acknowledge()
+    except CommandError as error:
+        refused = str(error)
+    bench.wait()
+    e.check(
+        f"{where}: Quittieren wird abgelehnt, solange der Ausgang klemmt",
+        refused is not None
+        and refused.startswith("Quittieren ist noch nicht möglich.")
+        and c.status().state is State.ABORT,
+    )
+    bench.person.now("Not-Aus drücken!", act=lambda hw: hw.world.press_estop())
+    c.wait_until(lambda s: s.estop_pressed, bench.patience_s)
+    bench.wait()
+    stops = bench.person.see(
+        "Steht der Rührer, solange der Not-Aus gedrückt ist?",
+        truth=lambda hw: not hw.world.stirrer_turning(),
+    )
+    e.check(f"{where}: der Not-Aus hält den Rührer an", stops)
+    bench.person.do(
+        "Ursache beheben (Relais tauschen), dann den Not-Aus entriegeln.",
+        act=lambda hw: (hw.world.free_output(stirrer), hw.world.release_estop()),
+    )
+    c.wait_until(lambda s: not s.estop_pressed, bench.patience_s)
+    bench.wait()
+    c.acknowledge()
+    status = bench.wait()
+    e.check(
+        f"{where}: nach der Behebung lässt sich quittieren, das Gerät ist wieder im Leerlauf",
+        status.state is State.IDLE and status.alarm_text is None and bench.nothing_runs(),
+    )
+
+
 def t12(bench: Bench, e: Entry) -> None:
     if _wanted(bench, "sensor"):
         _t12_sensor(bench, e)
@@ -918,6 +1052,8 @@ def t12(bench: Bench, e: Entry) -> None:
         _t12_camera(bench, e)
     if _wanted(bench, "dashboard"):
         _t12_dashboard(bench, e)
+    if _wanted(bench, "ausgang"):
+        _t12_output(bench, e)
 
 
 # T13 -----------------------------------------------------------------------------
@@ -1267,7 +1403,7 @@ CHECKS: dict[str, Check] = {
         Check("T08", "Nicht erreichbare Farbe und Abbruchgrenzen", "F22, F44", t08),
         Check("T09", "Vermischung", "F33", t09),
         Check("T11", "Not-Aus", "F60 bis F62", t11),
-        Check("T12", "Störungen", "F63", t12, steps=("sensor", "kamera", "dashboard")),
+        Check("T12", "Störungen", "F63", t12, steps=("sensor", "kamera", "dashboard", "ausgang")),
         Check("T13", "Dashboard und Statusdisplay", "F02, F04, F05, Q06", t13),
         Check("T14", "Gesamtablauf und Zeit", "Q01, Gesamtablauf", t14),
         Check("T15", "Datenerfassung und Selbsttest", "F51, F52", t15),

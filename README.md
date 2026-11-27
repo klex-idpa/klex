@@ -30,6 +30,14 @@ uv run pytest                 # alle Tests, gegen das simulierte Gerät
 uv run ruff check
 ```
 
+Bei jedem Push prüft GitHub dasselbe automatisch (`.github/workflows/ci.yml`), in drei Aufgaben:
+
+| Aufgabe | Was sie prüft |
+|---|---|
+| `test` | ruff und alle Tests, einmal mit Python 3.12 und einmal mit 3.13 |
+| `device-env` | baut die Python-Umgebung so, wie der Pi sie bekommt (`deploy/python-env.sh` auf Python 3.13 mit den Systempaketen), zweimal hintereinander, und führt danach die uv-Befehle aus, die jemand am Gerät tippen könnte. Keiner davon darf die Umgebung auf eine andere Python-Version umbauen oder die Systempakete verlieren, sonst fehlt auf dem Pi die Kamera-Bibliothek |
+| `dashboard` | baut das Dashboard neu und schlägt fehl, wenn der eingecheckte Build nicht der Quelle entspricht |
+
 Ohne Hardware läuft alles gegen den Simulator:
 
 ```bash
@@ -169,13 +177,20 @@ Der Nachlauf ist, was nach dem Stopp noch austritt. Die gewählte Pumpe läuft e
 
 Die Kamera arbeitet ohne Automatik: Belichtung, Verstärkung, Weissabgleich und Fokus sind fest (`settings.camera`), `klex/vision/capture.py` macht daraus die Einstellungen für picamera2, und der Treiber prüft bei jedem Start, dass die Kamera sie hält.
 
-Für die Kalibrierung liegt die Referenzfarbkarte in der Fotobox. Von jedem Farbfeld wird ein gestutzter Mittelwert der Bildpunkte gebildet (der innere Teil des Felds, ohne die hellsten und dunkelsten 10 %). Gesucht ist die Korrektur von Kamerawerten nach CIELAB:
+Kalibriert wird gegen eine Referenz mit bekannten CIELAB-Werten. Es gibt zwei geführte Wege, die dieselbe Art Kalibrierung ergeben:
+
+- **Einzelne Farbfelder** (Standard, für den RAL-Farbfächer des Teams): zuerst ein Weissbild der leeren Fotobox, dann jedes Farbfeld einzeln an einem festen Messort (`vision.patch_region`), ein Bild pro Feld. Mindestens 7 brauchbare Felder, empfohlen 20 bis 24. Der Abschluss speichert die Kalibrierung.
+- **Karte mit Raster**: ein einziges Bild einer Referenzkarte, deren Felder in Zeilen und Spalten liegen (`vision.card_region`).
+
+Welchen Weg das Dashboard zuerst anbietet, legt `control.camera_calibration_default` fest. Die Sollwerte stehen in beiden Fällen in `data/referenzkarte.json` (Format und Vorgehen: `docs/kalibrierung.md`).
+
+Von jedem Farbfeld wird ein gestutzter Mittelwert der Bildpunkte gebildet (der innere Teil des Felds, ohne die hellsten und dunkelsten 10 %). Gesucht ist die Korrektur von Kamerawerten nach CIELAB:
 
 1. Kennlinie: `linear = (Wert / 255) ^ gamma`
 2. Randabfall: `linear / (1 − fx·u² − fy·v²)`, u und v laufen über das Bild von −1 bis 1
 3. Matrix 3×3 von linearem RGB nach XYZ, danach Umrechnung nach CIELAB
 
-Die neun Matrixwerte, `gamma`, `fx` und `fy` werden gemeinsam nach der Methode der kleinsten Quadrate bestimmt (`scipy.optimize.least_squares`), mit dem Fehler in CIELAB gemessen. Eine Kalibrierung mit einer mittleren Restabweichung über Delta E 5 wird abgelehnt (falsche Karte, falsche Lage, leere Box). Verglichen wurden vier Formen der Korrektur; die Matrix mit Randabfall war auf zurückgehaltenen Feldern am besten (Tabelle in `docs/schnittstellen.md`, Kapitel 8). Der Vergleich ist im Simulator gemacht und am Gerät zu wiederholen.
+Mit der Karte werden die neun Matrixwerte, `gamma`, `fx` und `fy` gemeinsam nach der Methode der kleinsten Quadrate bestimmt (`scipy.optimize.least_squares`), mit dem Fehler in CIELAB gemessen. Mit einzelnen Feldern liegen alle Felder am selben Ort; der Randabfall (`fx`, `fy`) lässt sich aus ihnen nicht bestimmen und kommt deshalb aus dem Weissbild: Das Bild des leeren Bodens wird in 12 × 8 Blöcke geteilt, und der Abfall der Helligkeit zum Rand wird daran angepasst. Ohne Weissbild gilt `fx = fy = 0`, die Farben stimmen dann nur am Messort. Eine Kalibrierung mit einer mittleren Restabweichung über Delta E 5 wird abgelehnt (falsche Karte, falsche Lage, leere Box). Verglichen wurden vier Formen der Korrektur; die Matrix mit Randabfall war auf zurückgehaltenen Feldern am besten (Tabelle in `docs/schnittstellen.md`, Kapitel 8). Der Vergleich ist im Simulator gemacht und am Gerät zu wiederholen.
 
 **Dominante Farben (F12).** Bild verkleinern und glätten, mit der Kalibrierung nach CIELAB umrechnen, den Boden der Fotobox als Hintergrund entfernen (seine Farbe ist der Median des Bildrands), die übrigen Bildpunkte mit k-means in CIELAB gruppieren, ähnliche Gruppen (näher als Delta E 5) zusammenlegen, kleine Gruppen verwerfen. Ergebnis sind höchstens fünf Farben, die grösste zuerst. Ein einfarbiger Gegenstand ergibt eine Farbe; eine leere Box ergibt keine und führt zurück in den Leerlauf.
 
@@ -189,7 +204,7 @@ Ein Messwert ist immer der Mittelwert mehrerer Einzelmessungen (`sensor.readings
 
 Jeder Rohwert wird zuerst normiert: `(roh − dunkel) / (weiss − dunkel)`, also 0 für dunkel und 1 für weiss. Die acht normierten Spektralkanäle gehen durch eine Matrix 3×8 nach XYZ und von dort nach CIELAB. Die Matrix entsteht in zwei Stufen der Ausgleichsrechnung gegen die Herstellerwerte der Karte: zuerst kleinste Quadrate in XYZ, dann eine Verfeinerung, die den Fehler in CIELAB minimiert (ein XYZ-Fehler gewichtet helle Felder zu stark). Beide Stufen ziehen die Matrix leicht zu der eines idealen Sensors (`sensor.calibration_ridge`), damit sie auch mit wenigen Feldern bestimmt ist und das Rauschen nicht verstärkt.
 
-Kamera und Sensor werden gegen **dieselbe** Karte kalibriert und liefern damit Farben auf derselben CIELAB-Skala (Weisspunkt D65, 2-Grad-Normalbeobachter). Messgeometrie ist Teil der Kalibrierung: Nach jedem Umbau an Kamera, Beleuchtung oder Sensor wird neu kalibriert (Q02), und alte Datenpunkte und das Mischmodell sind dann nicht mehr gültig.
+Kamera und Sensor werden gegen **dieselbe** Referenz kalibriert (derselbe Farbfächer, zuerst in der Fotobox, dann an der Messposition des Sensors) und liefern damit Farben auf derselben Skala. Die Software rechnet mit dem Weisspunkt D65 und dem 2-Grad-Normalbeobachter; die Werte eines RAL-Fächers gelten in der Regel für den 10-Grad-Beobachter, was `docs/abweichungen.md` (A41) einordnet. Messgeometrie ist Teil der Kalibrierung: Nach jedem Umbau an Kamera, Beleuchtung oder Sensor wird neu kalibriert (Q02), und alte Datenpunkte und das Mischmodell sind dann nicht mehr gültig.
 
 ## 5. Mischmodell (F20, F24)
 
@@ -350,14 +365,14 @@ Das Statusdisplay am Gerät führt die Steuerung selbst aus demselben Status nac
 | `uv run python -m klex.protokoll liste` | alle Tests und Formulare |
 | `uv run python -m klex.protokoll T03 --wer "Name"` | ein Test |
 | `uv run python -m klex.protokoll alle` | T02 bis T09, T11 bis T15, T17 |
-| `uv run python -m klex.protokoll T12 --schritt kamera` | nur ein Schritt von T12 (`sensor`, `kamera`, `dashboard`) |
+| `uv run python -m klex.protokoll T12 --schritt kamera` | nur ein Schritt von T12 (`sensor`, `kamera`, `dashboard`, `ausgang`) |
 | `uv run python -m klex.protokoll T01` | leeres Formular (T01, T10, T16, T18, T19, T20) |
 
 Die Tests benutzen nur die Befehle der Steuerung, wie das Dashboard. Wo ein Mensch etwas tun oder ablesen muss (Becher wechseln, Messzylinder ablesen, Not-Aus drücken, Sensor abstecken), fragt das Programm am Gerät auf Deutsch und wartet. Im Simulator spielt der Simulator die Person, und ein frisches simuliertes Gerät wird zuerst kalibriert und trainiert. Für T13 und den Schritt `dashboard` von T12 startet das Programm den Webserver des Produkts selbst und misst an einem eigenen Anschluss, wann jede Statusmeldung eintrifft. Auf dem Pi muss der Dienst vorher angehalten sein (`sudo systemctl stop klex`), und die Befehle beginnen dort mit `.venv/bin/python -m klex.protokoll`.
 
 ## 11. Verwendete Bibliotheken (Quellenverzeichnis, Fremdleistung)
 
-Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die folgenden Bibliotheken. Die Versionen der ersten Tabelle sind die in `uv.lock` festgehaltenen; auf dem Pi kommen die Bibliotheken der zweiten Tabelle aus den Paketen von Raspberry Pi OS, ihre Version zeigt dort `apt list --installed`.
+Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die folgenden Bibliotheken. Die Versionen der ersten Tabelle sind die in `uv.lock` festgehaltenen; auf dem Pi kommen die Bibliotheken der zweiten Tabelle aus den Paketen von Raspberry Pi OS; Versionen und Lizenzen sind am Gerät gelesen (`dpkg-query -W` und `/usr/share/doc/<Paket>/copyright`, «Expat» dort ist die MIT-Lizenz). `pyproject.toml` nennt für sie im Extra `hw` nur Mindestversionen.
 
 **Laufzeit, auf jedem Rechner (`pyproject.toml`, `dependencies`)**
 
@@ -375,11 +390,11 @@ Eigenleistung ist der gesamte Code in diesem Repository. Fremdleistung sind die 
 
 **Laufzeit, nur auf dem Raspberry Pi (`pyproject.toml`, Extra `hw`, und apt)**
 
-| Bibliothek | Mindestversion | Lizenz | Wofür |
+| Bibliothek | Version auf dem Pi des Teams | Lizenz | Wofür |
 |---|---|---|---|
-| picamera2 | aus apt | BSD-2-Clause | Kamera |
-| smbus2 | 0.4 | MIT | I2C: PCA9685 und AS7341 |
-| gpiozero | 2.0 | BSD-3-Clause | GPIO: Not-Aus, Rührer, Display-Leitungen |
+| picamera2 (mit libcamera 0.7.2) | 0.3.39 | BSD-2-Clause | Kamera |
+| smbus2 | 0.4.3 | MIT | I2C: PCA9685 und AS7341 |
+| gpiozero | 2.0.1 | BSD-3-Clause | GPIO: Not-Aus, Rührer, Display-Leitungen |
 | lgpio | 0.2.2 | Unlicense (gemeinfrei) | GPIO-Zugriff auf dem Pi 5, von gpiozero benutzt |
 | spidev | 3.6 | MIT | SPI: Statusdisplay |
 
