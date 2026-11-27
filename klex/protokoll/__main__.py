@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from klex.config import ConfigError, load_settings
 from klex.hal import hardware_mode
@@ -89,10 +91,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     simulated = hardware_mode() == "sim"
     directory = output_directory(settings)
     if args.ausgabe:
-        from pathlib import Path
-
         directory = Path(args.ausgabe).expanduser()
     writer = ProtocolWriter(directory)
+    # Tracebacks of the control layer belong into a file, not between the prompts.
+    directory.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=directory / "protokoll.log", level=logging.WARNING)
 
     operator = args.wer
     if not operator and sys.stdin.isatty():

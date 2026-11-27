@@ -35,7 +35,10 @@ class Stopped(Exception):
 class Bench:
     def __init__(self, settings: Settings, db: Database, person: Person) -> None:
         # The runner is no dashboard and sends no sign of life.
-        self.settings = settings.with_overrides({"control": {"heartbeat_timeout_s": 0.0}})
+        self._base = settings.with_overrides({"control": {"heartbeat_timeout_s": 0.0}})
+        # The settings the device runs with right now; a test may restart it
+        # with other values.
+        self.settings = self._base
         self.db = db
         self.person = person
         self.hw: Any = None
@@ -54,7 +57,8 @@ class Bench:
         before_start: Callable[[Any], None] | None = None,
     ) -> Status:
         """Build the device and start the Controller, as after power-on."""
-        settings = self.settings.with_overrides(overrides) if overrides else self.settings
+        settings = self._base.with_overrides(overrides) if overrides else self._base
+        self.settings = settings
         self.hw = create_hardware(settings)
         if before_start is not None:
             before_start(self.hw)

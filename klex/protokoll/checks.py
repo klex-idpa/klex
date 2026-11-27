@@ -111,12 +111,7 @@ def _wanted(bench: Bench, step: str) -> bool:
 
 def _measure_again(bench: Bench, extra_stir_s: float = 0.0) -> Lab:
     """Measure the cup as it is, after optional extra stirring, without dosing."""
-    command = getattr(bench.controller, "measure_cup", None)
-    if command is None:
-        raise NotRunnable(
-            "Die Steuerung bietet den Befehl «measure_cup» (Messen ohne Zugabe) noch nicht."
-        )
-    command(extra_stir_s)
+    bench.controller.measure_cup(extra_stir_s)
     measured = bench.done().last_measurement
     assert measured is not None
     return measured
@@ -386,7 +381,7 @@ def t05(bench: Bench, e: Entry) -> None:
     bench.require("pump", "sensor")
     recipe = p.repeat_recipes[0]
     bench.person.do("Leeren Becher einsetzen.", act=_empty_cup)
-    c.start_data_capture(series=f"T05-{bench.stamp()}")
+    c.start_data_capture(series=f"T05-{bench.stamp()}", random=True)
     c.add_data_point(recipe)
     bench.done()
 
@@ -599,7 +594,7 @@ def t09(bench: Bench, e: Entry) -> None:
     for number, recipe in enumerate(bench.settings.protokoll.repeat_recipes, start=1):
         bench.person.do(f"Leeren Becher einsetzen (Rezept {number}).", act=_empty_cup)
         if number == 1:
-            c.start_data_capture(series=f"T09-{bench.stamp()}")
+            c.start_data_capture(series=f"T09-{bench.stamp()}", random=True)
         else:
             c.confirm_cup_change()
         c.add_data_point(recipe)
@@ -1020,7 +1015,7 @@ def t17(bench: Bench, e: Entry) -> None:
                 act=_empty_cup,
             )
             if first:
-                c.start_data_capture(series=f"T17-{bench.stamp()}")
+                c.start_data_capture(series=f"T17-{bench.stamp()}", random=True)
                 first = False
             else:
                 c.confirm_cup_change()
