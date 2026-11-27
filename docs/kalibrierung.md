@@ -90,14 +90,14 @@ Was zu erwarten ist: Fördermenge um 1,2 ml/s (die Pumpe schafft laut Hersteller
 
 Was zu erwarten ist: im Simulator Delta E um 0,5. Am Gerät sind Werte bis etwa 2 gut. Über 5 lehnt die Software die Kalibrierung ab.
 
-Gelingt es nicht, meldet das Gerät «Die Referenzkarte ist nicht auswertbar» und in Klammern den technischen Grund (englisch):
+Gelingt es nicht, meldet das Gerät «Die Referenzkarte ist nicht auswertbar» mit dem Grund:
 
-| Grund in der Meldung | Bedeutung | Abhilfe |
-|---|---|---|
-| `patch ... is not one flat colour` | ein Feld ist nicht einfarbig | Karte liegt schief oder nicht am eingestellten Ort |
-| `patch ... covers only ... pixels` | ein Feld ist im Bild zu klein | `vision.card_region` stimmt nicht |
-| `only ... usable patches` | zu viele Felder sind überbelichtet | Belichtung senken (Abschnitt 0, Punkt 5) |
-| `mean residual Delta E ... is above 5.0` | Restabweichung zu gross | falsche Karte, Karte verdreht, Tür offen, falsche `referenzkarte.json` |
+| Grund in der Meldung | Abhilfe |
+|---|---|
+| Farbfeld N ist nicht einfarbig, die Karte liegt nicht am vorgesehenen Ort | Karte liegt schief oder nicht am eingestellten Ort (`vision.card_region`) |
+| Farbfeld N ist im Bild zu klein | `vision.card_region` stimmt nicht |
+| zu wenige Farbfelder sind brauchbar, das Bild ist wohl überbelichtet | Belichtung senken (Abschnitt 0, Punkt 5) |
+| die Farben passen nicht zur Referenzkarte (falsche oder verdrehte Karte, leere Fotobox) | Karte und ihre Lage prüfen, Tür schliessen, Beleuchtung der Fotobox prüfen, `referenzkarte.json` prüfen |
 
 **Prüfung (T04):** `.venv/bin/python -m klex.protokoll T04 --wer "Name"`, Karte in der Fotobox lassen. Sechs Felder werden je fünfmal aufgenommen. Bestanden, wenn kein Feld um mehr als Delta E 3 streut.
 
