@@ -12,6 +12,7 @@ from klex.color.model import DataPoint, create_mixing_model
 from klex.color.optimizer import create_optimizer
 from klex.color.training import collection_plan, refit_model
 from klex.config import N_CHANNELS
+from klex.control import texts
 from klex.control.core import ACTUATOR_PARTS, CommandError
 from klex.control.mixing import MixingMixin
 from klex.control.sessions import DataCaptureSession, SelftestSession
@@ -211,19 +212,24 @@ class ModesMixin(MixingMixin):
     def _job_retrain(self) -> None:
         message = None
         try:
+            # Counted here, so that the user gets the numbers in German instead
+            # of the wording of the training code.
+            needed = self.settings.model.min_data_points
+            present = len(self.db.list_data_points())
+            if present < needed:
+                message = texts.too_few_points(needed, present)
+                return
             try:
                 comparison, _ = refit_model(self.db, self.settings, include_runs=False)
             except ValueError as exc:
-                # Too few points: the user's to fix with more data, not a fault.
-                message = f"Das Modell wurde nicht neu erstellt: zu wenig Datenpunkte ({exc})."
+                # The user's to fix with more data, not a fault.
+                message = texts.MODEL_NOT_FITTED
+                self._log_event(EventKind.INFO, message, details={"error": str(exc)})
                 return
             model = create_mixing_model(self.settings)
             optimizer = create_optimizer(model, self.settings)
             test = comparison.variant(comparison.chosen).test
-            message = (
-                f"Modell neu erstellt: {comparison.chosen}, mittleres Delta E "
-                f"{test.mean_delta_e:.1f} auf den Prüfdaten"
-            )
+            message = texts.model_fitted(comparison.chosen, test.mean_delta_e)
             with self._lock:
                 self.model, self.optimizer = model, optimizer
                 self._comparison = comparison.to_dict()
