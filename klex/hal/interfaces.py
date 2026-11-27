@@ -44,6 +44,13 @@ class FaultKind(StrEnum):
     MISSING = "missing"  # the component does not answer at all
     TIMEOUT = "timeout"  # the component did not answer in time
     IO = "io"  # the component answered with an error or with nonsense
+    # Pumps and stirrer only: the driver tried to switch the output off and
+    # could not confirm it, so the actuator may still be running. Only the
+    # hardware cut-off of the emergency stop helps (F60). It is reported from
+    # the call that failed to switch off and then by every check() until an
+    # initialise() succeeds. It is never the kind of a part that is merely
+    # missing and was never switched on.
+    STUCK = "stuck"
 
 
 @dataclass(frozen=True)
@@ -146,7 +153,8 @@ class Actuator(Device, Protocol):
 
         Never raises. Safe at any time, from any thread, also before
         ``initialise()``. Because the actuator stays disarmed, a flow that has
-        not yet noticed the stop cannot switch anything back on (F62).
+        not yet noticed the stop cannot switch anything back on (F62). If the
+        switch-off fails, ``check()`` reports a fault with kind ``STUCK``.
         """
         ...
 
@@ -162,7 +170,10 @@ class PumpBank(Actuator, Protocol):
         Raises ``SafetyViolation`` while not armed (F06, F62) and while another
         run is active (F30). Raises ``ValueError`` for an unknown channel or a
         time that is negative or above ``Settings.dosing.max_run_s``. Raises
-        ``HardwareFault`` if the driver fails; the pumps are off afterwards.
+        ``HardwareFault`` if the driver fails. With kind ``MISSING``,
+        ``TIMEOUT`` or ``IO`` the pumps are off afterwards. With kind
+        ``STUCK`` the run could not be stopped: the pump may still be
+        running, no ``PumpRun`` is returned and the dosed amount is unknown.
         A run ended by ``safe_stop()`` returns with ``completed=False`` and
         the time the pump really ran.
         """
@@ -183,9 +194,10 @@ class Stirrer(Actuator, Protocol):
     def off(self) -> None:
         """Normal switch-off after stirring. The stirrer stays armed.
 
-        Raises ``HardwareFault`` if the switch-off itself fails. The stirrer
-        may then still be turning; ``check()`` keeps reporting it and only the
-        hardware cut-off of the emergency stop helps.
+        Raises ``HardwareFault`` with kind ``STUCK`` if the switch-off itself
+        fails. The stirrer may then still be turning; ``check()`` keeps
+        reporting ``STUCK`` and only the hardware cut-off of the emergency
+        stop helps.
         """
         ...
 

@@ -21,7 +21,7 @@ def test_stirrer_off_raises_and_the_stirrer_keeps_turning(hw):
     with pytest.raises(HardwareFault) as caught:
         hw.stirrer.off()
     assert caught.value.fault.component is Component.STIRRER
-    assert caught.value.fault.kind is FaultKind.IO
+    assert caught.value.fault.kind is FaultKind.STUCK
     assert "switch off" in caught.value.fault.message
     # The driver believes it is off, the plate is not.
     assert not hw.stirrer.is_on()
@@ -30,7 +30,7 @@ def test_stirrer_off_raises_and_the_stirrer_keeps_turning(hw):
     fault = hw.stirrer.check()
     assert (fault.component, fault.kind, fault.message) == (
         Component.STIRRER,
-        FaultKind.IO,
+        FaultKind.STUCK,
         STIRRER_TEXT,
     )
     assert [f.message for f in hw.check()] == [STIRRER_TEXT]
@@ -63,7 +63,7 @@ def test_jammed_stirrer_cannot_be_initialised_until_it_is_repaired(hw):
     hw.safe_stop()
 
     faults = hw.initialise()
-    assert [(f.component, f.kind) for f in faults] == [(Component.STIRRER, FaultKind.IO)]
+    assert [(f.component, f.kind) for f in faults] == [(Component.STIRRER, FaultKind.STUCK)]
     assert not hw.stirrer.is_armed()
     assert hw.stirrer.check().message == STIRRER_TEXT
     with pytest.raises(SafetyViolation):
@@ -81,9 +81,11 @@ def test_jammed_stirrer_cannot_be_initialised_until_it_is_repaired(hw):
 
 def test_jammed_stirrer_that_is_off_cannot_be_switched_on(hw):
     hw.world.jam_output(Component.STIRRER)
+    # Jammed but off, and no switch-off has failed yet: IO, not STUCK.
     assert hw.stirrer.check().kind is FaultKind.IO
-    with pytest.raises(HardwareFault):
+    with pytest.raises(HardwareFault) as caught:
         hw.stirrer.on()
+    assert caught.value.fault.kind is FaultKind.STUCK
     assert not hw.stirrer.is_on() and not hw.world.stirrer_turning()
     # The real driver cannot confirm "off" either after a failed switch-on.
     assert hw.stirrer.check().message == STIRRER_TEXT
@@ -96,7 +98,7 @@ def test_pump_that_cannot_be_stopped_runs_on_and_the_run_raises(hw):
     with pytest.raises(HardwareFault) as caught:
         hw.pumps.run(0, 5.0)
     assert caught.value.fault.component is Component.PUMPS
-    assert caught.value.fault.kind is FaultKind.IO
+    assert caught.value.fault.kind is FaultKind.STUCK
     assert "stop pump" in caught.value.fault.message
     assert hw.pumps.running() is None
 
@@ -122,7 +124,7 @@ def test_failed_safe_stop_of_a_running_pump_is_reported(hw):
     fault = hw.pumps.check()
     assert (fault.component, fault.kind, fault.message) == (
         Component.PUMPS,
-        FaultKind.IO,
+        FaultKind.STUCK,
         PUMP_TEXT,
     )
     assert PUMP_TEXT in [f.message for f in hw.check()]
@@ -145,7 +147,7 @@ def test_jammed_pump_bank_cannot_be_initialised_until_it_is_repaired(hw):
     assert hw.world.pump_flowing() == 1
 
     faults = hw.initialise()
-    assert [(f.component, f.kind) for f in faults] == [(Component.PUMPS, FaultKind.IO)]
+    assert [(f.component, f.kind) for f in faults] == [(Component.PUMPS, FaultKind.STUCK)]
     assert not hw.pumps.is_armed()
     assert hw.pumps.check().message == PUMP_TEXT
 
@@ -158,10 +160,14 @@ def test_jammed_pump_bank_cannot_be_initialised_until_it_is_repaired(hw):
 
 def test_jammed_idle_pump_bank_refuses_to_start(hw):
     hw.world.jam_output(Component.PUMPS)
+    # Jammed but off, and no switch-off has failed yet: IO, not STUCK.
     assert hw.pumps.check().kind is FaultKind.IO
     with pytest.raises(HardwareFault) as caught:
         hw.pumps.run(0, 1.0)
     assert "start pump" in caught.value.fault.message
+    # The switch-off after the failed start fails as well, as on the real bus.
+    assert caught.value.fault.kind is FaultKind.STUCK
+    assert hw.pumps.check().kind is FaultKind.STUCK
     assert hw.pumps.running() is None
     assert hw.world.total_volume() == 0.0
 

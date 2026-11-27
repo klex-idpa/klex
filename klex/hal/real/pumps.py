@@ -15,6 +15,7 @@ that is slightly off centre can make a pump creep, a missing signal cannot.
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 
 from klex.config import N_CHANNELS, Settings
 from klex.hal.interfaces import (
@@ -62,7 +63,14 @@ class RealPumpBank:
                 for channel in self._channels:
                     self._pca.set_off(channel)
             except Exception as exc:
-                raise HardwareFault(fault_from(self.component, exc, "initialise")) from exc
+                fault = fault_from(self.component, exc, "initialise")
+                # STUCK only if a pump may be on: a run in progress or an
+                # earlier failed switch-off. A board that is merely missing
+                # at start has never driven a pump.
+                if self._off_failed or self._running is not None:
+                    self._off_failed = True
+                    fault = replace(fault, kind=FaultKind.STUCK)
+                raise HardwareFault(fault) from exc
             self._off_failed = False
             self._armed = True
 
@@ -97,7 +105,10 @@ class RealPumpBank:
                 self._off_failed = not self._pca.try_off(self._channels)
                 self._running = None
                 self._cancel = None
-                raise HardwareFault(fault_from(self.component, exc, "start pump")) from exc
+                fault = fault_from(self.component, exc, "start pump")
+                if self._off_failed:
+                    fault = replace(fault, kind=FaultKind.STUCK)
+                raise HardwareFault(fault) from exc
         start = self._clock.now()
         fault: Fault | None = None
         completed = False
@@ -125,6 +136,8 @@ class RealPumpBank:
         except Exception as exc:
             self._off_failed = not self._pca.try_off(self._channels)
             fault = fault_from(self.component, exc, "stop pump")
+            if self._off_failed:
+                fault = replace(fault, kind=FaultKind.STUCK)
         finally:
             with self._lock:
                 self._running = None
@@ -144,7 +157,7 @@ class RealPumpBank:
             if self._off_failed:
                 return Fault(
                     self.component,
-                    FaultKind.IO,
+                    FaultKind.STUCK,
                     "a pump output could not be switched off, the hardware cut-off must be used",
                 )
             self._pca.probe()
