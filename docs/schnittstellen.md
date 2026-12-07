@@ -2,7 +2,7 @@
 
 Stand: nach den Sessions S1 bis S4, S6 und S7. Die Schnittstellen sind eingefroren. Wer eine Änderung braucht, meldet sie dem Dirigenten (Session `klex`) und ändert nichts selbst.
 
-Massgebend ist der Code. Dieses Dokument beschreibt, was ein Modul vom anderen benutzen darf. Eine Beschreibung für Leser ausserhalb der Entwicklung steht im README.
+Massgebend ist der Code. Dieses Dokument beschreibt, was ein Modul vom anderen benutzen darf. Eine Beschreibung für Leser ausserhalb der Entwicklung steht in `docs/softwarebeschreibung.md`.
 
 ## 1. Überblick
 
