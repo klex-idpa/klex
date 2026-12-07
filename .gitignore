@@ -17,3 +17,7 @@ data/
 # Dashboard: browser check screenshots and local build leftovers
 dashboard/shots/
 dashboard/.vite/
+
+# The Pflichtenheft holds the full names of the team and the supervisor: it stays
+# local (and in the team's project folder), never in this public repository.
+docs/kleX_Pflichtenheft.pdf
