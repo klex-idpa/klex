@@ -2,7 +2,7 @@
 
 Software for kleX, a school project (IDPA, BM2 Technik, BSA Aarau, due 04.01.2027): a tabletop device that captures a colour, mixes it from five liquids with peristaltic pumps, measures the mix with a spectral sensor and corrects it in bounded rounds. Everything runs locally in Python on a Raspberry Pi 5.
 
-- Binding spec: `docs/kleX_Pflichtenheft.pdf`. Working extract with all requirement IDs: `docs/anforderungen.md`. Read the extract before any work.
+- Binding spec: the Pflichtenheft v1.1 (kept in the team's project folder, not in this repository). Working extract with all requirement IDs: `docs/anforderungen.md`. Read the extract before any work.
 - Session briefs: `docs/sessions/`. Interfaces between modules: `docs/schnittstellen.md` (written by session S1).
 
 ## How work is organised

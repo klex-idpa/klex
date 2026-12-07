@@ -2,7 +2,7 @@
 
 kleX ist ein Tischgerät, das eine Farbe erfasst und sie aus fünf Flüssigkeiten nachmischt. Eine Kamera in der Fotobox erkennt die Farben eines Gegenstands, fünf Peristaltikpumpen dosieren Cyan, Magenta, Gelb, Schwarz und Wasser in einen Becher, ein Magnetrührer vermischt, ein Spektralsensor misst die Mischung, und die Software korrigiert sie in einer begrenzten Zahl von Durchgängen.
 
-Die Software läuft vollständig lokal in Python auf einem Raspberry Pi 5. kleX ist eine IDPA (BM2 Technik, BSA Aarau). Verbindlich ist das Pflichtenheft unter `docs/kleX_Pflichtenheft.pdf`.
+Die Software läuft vollständig lokal in Python auf einem Raspberry Pi 5. kleX ist eine IDPA (BM2 Technik, BSA Aarau). Verbindlich ist das Pflichtenheft kleX v1.1 (im Projektordner des Teams, nicht in diesem Repository).
 
 Dieses Dokument ist die **Softwarebeschreibung** nach Kapitel 9.1 des Pflichtenhefts. Es beschreibt die Software so, wie sie im Repository steht.
 

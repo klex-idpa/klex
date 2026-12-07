@@ -1,6 +1,6 @@
 # Anforderungen kleX (Auszug aus dem Pflichtenheft v1.1)
 
-Quelle: `docs/kleX_Pflichtenheft.pdf`. Bei Widerspruch gilt das PDF. Jeder Commit nennt die IDs, die er umsetzt.
+Quelle: Pflichtenheft kleX v1.1 (liegt im Projektordner des Teams, nicht in diesem Repository). Bei Widerspruch gilt das Pflichtenheft. Jeder Commit nennt die IDs, die er umsetzt.
 
 Prioritäten: **Muss** = Grundlage der Abnahme. **Soll** = angestrebt, Verfehlen mit Begründung zulässig. **Kann** = nur wenn Zeit bleibt (wird hier nicht gebaut).
 
