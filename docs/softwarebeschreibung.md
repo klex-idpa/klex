@@ -110,11 +110,13 @@ Drei Kalibrierungen, alle als geführter Ablauf (F53). Jede wird mit Datum in de
 
 Die Pumpe kennt nur Laufzeiten. Pro Kanal gilt das Modell
 
-```
-Menge [ml] = Fördermenge [ml/s] × Laufzeit [s] + Nachlauf [ml]
+```math
+V = q \cdot t + V_{\text{N}}
 ```
 
-Der Nachlauf ist, was nach dem Stopp noch austritt. Die gewählte Pumpe läuft eine feste Zeit in einen Messbecher, der Benutzer gibt die gemessene Menge ein. Lange und kurze Läufe wechseln sich ab (20 s und 5 s), weil erst zwei verschiedene Laufzeiten Fördermenge und Nachlauf trennen: Durch die Punkte (Laufzeit, Menge) wird eine Ausgleichsgerade gelegt, ihre Steigung ist die Fördermenge, ihr Achsenabschnitt der Nachlauf (`PumpCalibration.fit_runs`). Beim Dosieren rechnet die Steuerung zurück: Laufzeit = (Menge − Nachlauf) / Fördermenge. Nach jedem Lauf bucht sie die Menge aus der **tatsächlichen** Laufzeit in den Becherinhalt, auch wenn der Lauf durch einen Halt verkürzt wurde. So kennt die Software die Zusammensetzung im Becher jederzeit (F31, F61).
+mit der dosierten Menge $`V`$ in ml, der Fördermenge $`q`$ in ml/s, der Laufzeit $`t`$ in s und dem Nachlauf $`V_{\text{N}}`$ in ml.
+
+Der Nachlauf ist, was nach dem Stopp noch austritt. Die gewählte Pumpe läuft eine feste Zeit in einen Messbecher, der Benutzer gibt die gemessene Menge ein. Lange und kurze Läufe wechseln sich ab (20 s und 5 s), weil erst zwei verschiedene Laufzeiten Fördermenge und Nachlauf trennen: Durch die Punkte (Laufzeit, Menge) wird eine Ausgleichsgerade gelegt, ihre Steigung ist die Fördermenge, ihr Achsenabschnitt der Nachlauf (`PumpCalibration.fit_runs`). Beim Dosieren rechnet die Steuerung zurück: $`t = (V - V_{\text{N}}) / q`$. Nach jedem Lauf bucht sie die Menge aus der **tatsächlichen** Laufzeit in den Becherinhalt, auch wenn der Lauf durch einen Halt verkürzt wurde. So kennt die Software die Zusammensetzung im Becher jederzeit (F31, F61).
 
 ### 3.2 Kamera (F10, F11)
 
@@ -129,11 +131,11 @@ Welchen Weg das Dashboard zuerst anbietet, legt `control.camera_calibration_defa
 
 Von jedem Farbfeld wird ein gestutzter Mittelwert der Bildpunkte gebildet (der innere Teil des Felds, ohne die hellsten und dunkelsten 10 %). Gesucht ist die Korrektur von Kamerawerten nach CIELAB:
 
-1. Kennlinie: `linear = (Wert / 255) ^ gamma`
-2. Randabfall: `linear / (1 − fx·u² − fy·v²)`, u und v laufen über das Bild von −1 bis 1
+1. Kennlinie: $`c_{\text{lin}} = (c / 255)^{\gamma}`$, mit dem Kamerawert $`c`$ von 0 bis 255
+2. Randabfall: $`c_{\text{lin}} / (1 - f_x u^2 - f_y v^2)`$, $`u`$ und $`v`$ laufen über das Bild von −1 bis 1
 3. Matrix 3×3 von linearem RGB nach XYZ, danach Umrechnung nach CIELAB
 
-Mit der Karte werden die neun Matrixwerte, `gamma`, `fx` und `fy` gemeinsam nach der Methode der kleinsten Quadrate bestimmt (`scipy.optimize.least_squares`), mit dem Fehler in CIELAB gemessen. Mit einzelnen Feldern liegen alle Felder am selben Ort; der Randabfall (`fx`, `fy`) lässt sich aus ihnen nicht bestimmen und kommt deshalb aus dem Weissbild: Das Bild des leeren Bodens wird in 12 × 8 Blöcke geteilt, und der Abfall der Helligkeit zum Rand wird daran angepasst. Ohne Weissbild gilt `fx = fy = 0`, die Farben stimmen dann nur am Messort. Eine Kalibrierung mit einer mittleren Restabweichung über Delta E 5 wird abgelehnt (falsche Karte, falsche Lage, leere Box). Verglichen wurden vier Formen der Korrektur; die Matrix mit Randabfall war auf zurückgehaltenen Feldern am besten (Tabelle in `docs/schnittstellen.md`, Kapitel 8). Der Vergleich ist im Simulator gemacht und am Gerät zu wiederholen.
+Mit der Karte werden die neun Matrixwerte, $`\gamma`$, $`f_x`$ und $`f_y`$ gemeinsam nach der Methode der kleinsten Quadrate bestimmt (`scipy.optimize.least_squares`), mit dem Fehler in CIELAB gemessen. Mit einzelnen Feldern liegen alle Felder am selben Ort; der Randabfall ($`f_x`$, $`f_y`$) lässt sich aus ihnen nicht bestimmen und kommt deshalb aus dem Weissbild: Das Bild des leeren Bodens wird in 12 × 8 Blöcke geteilt, und der Abfall der Helligkeit zum Rand wird daran angepasst. Ohne Weissbild gilt $`f_x = f_y = 0`$, die Farben stimmen dann nur am Messort. Eine Kalibrierung mit einer mittleren Restabweichung über Delta E 5 wird abgelehnt (falsche Karte, falsche Lage, leere Box). Verglichen wurden vier Formen der Korrektur; die Matrix mit Randabfall war auf zurückgehaltenen Feldern am besten (Tabelle in `docs/schnittstellen.md`, Kapitel 8). Der Vergleich ist im Simulator gemacht und am Gerät zu wiederholen.
 
 **Dominante Farben (F12).** Bild verkleinern und glätten, mit der Kalibrierung nach CIELAB umrechnen, den Boden der Fotobox als Hintergrund entfernen (seine Farbe ist der Median des Bildrands), die übrigen Bildpunkte mit k-means in CIELAB gruppieren, ähnliche Gruppen (näher als Delta E 5) zusammenlegen, kleine Gruppen verwerfen. Ergebnis sind höchstens fünf Farben, die grösste zuerst. Ein einfarbiger Gegenstand ergibt eine Farbe; eine leere Box ergibt keine und führt zurück in den Leerlauf.
 
@@ -145,7 +147,13 @@ Ein Messwert ist immer der Mittelwert mehrerer Einzelmessungen (`sensor.readings
 2. **Weisswert**: Beleuchtung ein, weisser Untergrund (leerer Becher) an der Messposition.
 3. **Farbfelder** der Referenzkarte an der Messposition, mindestens drei, besser alle.
 
-Jeder Rohwert wird zuerst normiert: `(roh − dunkel) / (weiss − dunkel)`, also 0 für dunkel und 1 für weiss. Die acht normierten Spektralkanäle gehen durch eine Matrix 3×8 nach XYZ und von dort nach CIELAB. Die Matrix entsteht in zwei Stufen der Ausgleichsrechnung gegen die Herstellerwerte der Karte: zuerst kleinste Quadrate in XYZ, dann eine Verfeinerung, die den Fehler in CIELAB minimiert (ein XYZ-Fehler gewichtet helle Felder zu stark). Beide Stufen ziehen die Matrix leicht zu der eines idealen Sensors (`sensor.calibration_ridge`), damit sie auch mit wenigen Feldern bestimmt ist und das Rauschen nicht verstärkt.
+Jeder Rohwert $`r`$ wird zuerst normiert, also 0 für dunkel und 1 für weiss:
+
+```math
+n = \frac{r - r_{\text{dunkel}}}{r_{\text{weiss}} - r_{\text{dunkel}}}
+```
+
+ Die acht normierten Spektralkanäle gehen durch eine Matrix 3×8 nach XYZ und von dort nach CIELAB. Die Matrix entsteht in zwei Stufen der Ausgleichsrechnung gegen die Herstellerwerte der Karte: zuerst kleinste Quadrate in XYZ, dann eine Verfeinerung, die den Fehler in CIELAB minimiert (ein XYZ-Fehler gewichtet helle Felder zu stark). Beide Stufen ziehen die Matrix leicht zu der eines idealen Sensors (`sensor.calibration_ridge`), damit sie auch mit wenigen Feldern bestimmt ist und das Rauschen nicht verstärkt.
 
 Kamera und Sensor werden gegen **dieselbe** Referenz kalibriert (derselbe Farbfächer, zuerst in der Fotobox, dann an der Messposition des Sensors) und liefern damit Farben auf derselben Skala. Die Software rechnet mit dem Weisspunkt D65 und dem 2-Grad-Normalbeobachter; die Werte eines RAL-Fächers gelten in der Regel für den 10-Grad-Beobachter, was `docs/abweichungen.md` (A41) einordnet. Messgeometrie ist Teil der Kalibrierung: Nach jedem Umbau an Kamera, Beleuchtung oder Sensor wird neu kalibriert (Q02), und alte Datenpunkte und das Mischmodell sind dann nicht mehr gültig.
 
@@ -155,11 +163,13 @@ Das Modell beantwortet eine Frage: Welche Farbe hat der Becherinhalt? Es wird au
 
 ### 4.1 Eingabe: Becherinhalt in ml
 
-Das Pflichtenheft schreibt das Modell als Funktion der Anteile: Lab = f(x₁, …, x₅) mit xᵢ ≥ 0 und Σxᵢ = 1. Umgesetzt ist
+Das Pflichtenheft schreibt das Modell als Funktion der Anteile: $`\text{Lab} = f(x_1, \dots, x_5)`$ mit $`x_i \ge 0`$ und $`\sum_i x_i = 1`$. Umgesetzt ist
 
+```math
+\text{Lab} = f(V_1, \dots, V_5), \qquad V_i \ge 0
 ```
-Lab = f(V₁, …, V₅)        Vᵢ ≥ 0, Volumen der fünf Flüssigkeiten im Becher in ml
-```
+
+mit $`V_i`$ als Volumen der fünf Flüssigkeiten im Becher in ml.
 
 Der Grund: Der Sensor blickt von oben durch die Flüssigkeit auf den weissen Becherboden. Ob die gemessene Farbe nur von den Anteilen abhängt oder von der Menge Farbstoff im Lichtweg (dann macht Wasser den Becher tiefer, aber nicht heller), ist vor den Mischversuchen nicht bekannt. Mit den Volumen als Eingabe kann das Modell beides darstellen; die Anteile lassen sich aus den Volumen immer berechnen, umgekehrt nicht. Die Form des Pflichtenhefts ist als Sonderfall enthalten (`model.predict(anteile)` antwortet für einen Becher mit 50 ml).
 
@@ -167,15 +177,23 @@ Der Grund: Der Sensor blickt von oben durch die Flüssigkeit auf den weissen Bec
 
 `klex/color/absorption.py`. Jede Flüssigkeit schluckt in jedem der acht Spektralkanäle einen Teil des Lichts. Absorbanzen addieren sich, also ist die Absorbanz der Mischung in Kanal k eine lineare Funktion des Becherinhalts:
 
-```
-A_k = Σᵢ  s_ik · xᵢ  +  Σᵢ  p_ik · Vᵢ / 100 ml          xᵢ = Vᵢ / ΣV   (Anteil)
-T_k = 10^(−A_k)                                          vorhergesagter normierter Kanalwert
-Lab = CIELAB( M · T )                                    M: Matrix 3×8 der Sensorkalibrierung
+```math
+A_k = \sum_i s_{ik}\, x_i + \sum_i p_{ik}\, \frac{V_i}{100\ \text{ml}}, \qquad x_i = \frac{V_i}{\sum_j V_j}
 ```
 
-Die Koeffizienten `s` (Verhalten nach Anteilen) und `p` (Verhalten nach Menge im Lichtweg) werden je Kanal mit nichtnegativer Ausgleichsrechnung aus den Datenpunkten bestimmt (`scipy.optimize.nnls`): Aus jeder Messung wird A_k = −log₁₀(Kanalwert) gebildet, gewichtet mit dem Kanalwert, weil der Logarithmus das Rauschen dunkler Kanäle vergrössert. Negative Absorbanz gibt es nicht; dieses Verbot hält die Anpassung auch mit wenigen Punkten vernünftig.
+```math
+T_k = 10^{-A_k}
+```
 
-Welcher der beiden Terme gilt, entscheiden die Daten (`model.behaviour`): `shares` (nur s, Wasser hellt auf), `path` (nur p, Wasser hellt nicht auf) oder `both`. Jeder Kandidat wird fünfmal ohne ein Fünftel der Punkte angepasst und an genau diesen geprüft; `both` gewinnt nur, wenn es deutlich besser ist als der bessere einzelne Term. Sind alle Becher gleich voll, lassen sich die Verhalten nicht unterscheiden; dann gilt `shares`, wie es das Pflichtenheft annimmt. Die Datenerfassung füllt die Becher deshalb absichtlich verschieden voll und gibt in einzelnen Schritten nur Wasser zu.
+```math
+\text{Lab} = \text{CIELAB}(M \cdot T)
+```
+
+Dabei ist $`x_i`$ der Anteil der Flüssigkeit $`i`$, $`T_k`$ der vorhergesagte normierte Wert des Kanals $`k`$ und $`M`$ die Matrix 3×8 der Sensorkalibrierung.
+
+Die Koeffizienten $`s_{ik}`$ (Verhalten nach Anteilen) und $`p_{ik}`$ (Verhalten nach Menge im Lichtweg) werden je Kanal mit nichtnegativer Ausgleichsrechnung aus den Datenpunkten bestimmt (`scipy.optimize.nnls`): Aus jeder Messung wird $`A_k = -\log_{10}(\text{Kanalwert})`$ gebildet, gewichtet mit dem Kanalwert, weil der Logarithmus das Rauschen dunkler Kanäle vergrössert. Negative Absorbanz gibt es nicht; dieses Verbot hält die Anpassung auch mit wenigen Punkten vernünftig.
+
+Welcher der beiden Terme gilt, entscheiden die Daten (`model.behaviour`): `shares` (nur $`s`$, Wasser hellt auf), `path` (nur $`p`$, Wasser hellt nicht auf) oder `both`. Jeder Kandidat wird fünfmal ohne ein Fünftel der Punkte angepasst und an genau diesen geprüft; `both` gewinnt nur, wenn es deutlich besser ist als der bessere einzelne Term. Sind alle Becher gleich voll, lassen sich die Verhalten nicht unterscheiden; dann gilt `shares`, wie es das Pflichtenheft annimmt. Die Datenerfassung füllt die Becher deshalb absichtlich verschieden voll und gibt in einzelnen Schritten nur Wasser zu.
 
 Bevor ein Modell aus Messdaten vorliegt, rechnet die Software mit geschätzten Koeffizienten (`fitted = False`). Das reicht, um die Abläufe auszuprobieren, nicht für brauchbare Rezepte.
 
@@ -201,30 +219,35 @@ Ein Modell ist eine lesbare JSON-Datei (Koeffizienten oder Gewichte als Zahlen) 
 
 ### 5.1 Rezept der Erstmischung
 
-Die Erstmischung wird bewusst auf eine hellere Farbe gerechnet, damit Korrekturen durch Hinzufügen möglich bleiben (F23): Ziel\* = Ziel mit L + 5 (`mixing.lightness_offset`).
+Die Erstmischung wird bewusst auf eine hellere Farbe gerechnet, damit Korrekturen durch Hinzufügen möglich bleiben (F23): $`\text{Ziel}^{*}`$ ist die Zielfarbe mit um 5 erhöhter Helligkeit $`L`$ (`mixing.lightness_offset`).
 
-```
-V* = argmin  ΔE₀₀( f(V), Ziel* )        mit  Vᵢ ≥ 0   und   ΣVᵢ = 50 ml
+```math
+V^{*} = \underset{V}{\arg\min}\ \Delta E_{00}\big(f(V),\ \text{Ziel}^{*}\big) \qquad \text{mit} \quad V_i \ge 0, \quad \sum_i V_i = 50\ \text{ml}
 ```
 
-Das entspricht der Formel des Pflichtenhefts (x\* = argmin ΔE₀₀(f(x), Lab\*), Vᵢ = xᵢ · 50 ml), mit den Volumen statt den Anteilen als Unbekannten.
+Das entspricht der Formel des Pflichtenhefts ($`x^{*} = \arg\min_x \Delta E_{00}(f(x), \text{Lab}^{*})`$, $`V_i = x_i \cdot 50\ \text{ml}`$), mit den Volumen statt den Anteilen als Unbekannten.
 
 **Erwartete Abweichung und Erreichbarkeit (F22).** Vor dem Start zeigt das Dashboard die erwartete Abweichung. Sie ist das kleinste Delta E zur **echten** Zielfarbe, das das Modell mit irgendeiner Mischung von 50 ml erreicht, also dieselbe Suche noch einmal ohne Aufhellung. Liegt sie über Delta E 10 (`mixing.unreachable_delta_e`), gilt die Farbe als nicht erreichbar: Der Vorgang lässt sich nicht starten, und die Ablehnung steht im Protokoll. Würde man die Abweichung der aufgehellten Erstmischung nehmen, enthielte sie die gewollte Aufhellung und würde erreichbare Farben schlechter aussehen lassen, als sie sind.
 
 ### 5.2 Nachdosierung
 
-Bekannt sind der bisherige Becherinhalt V und seine letzte Messung. Gesucht sind Zugaben:
+Bekannt sind der bisherige Becherinhalt $`V`$ und seine letzte Messung. Gesucht sind die Zugaben $`\Delta V`$:
 
+```math
+\Delta V^{*} = \underset{\Delta V}{\arg\min}\ \left[ \Delta E_{00}\big(f(V + \Delta V) + \text{Lücke},\ \text{Ziel}\big) + 2{,}0 \cdot \frac{\sum_i \Delta V_i}{100\ \text{ml}} \right]
 ```
-ΔV* = argmin  ΔE₀₀( f(V + ΔV) + Lücke, Ziel )  +  2,0 · ΣΔV / 100 ml
-      mit  ΔVᵢ ≥ 0   und   Σ(Vᵢ + ΔVᵢ) ≤ 100 ml
 
-Lücke = Messung(V) − f(V)
+```math
+\text{mit} \quad \Delta V_i \ge 0, \quad \sum_i (V_i + \Delta V_i) \le 100\ \text{ml}
+```
+
+```math
+\text{Lücke} = \text{Messung}(V) - f(V)
 ```
 
 Gegenüber der Formel des Pflichtenhefts gibt es drei Unterschiede, alle mit Grund:
 
-1. **f(V + ΔV)** statt f((V + ΔV) / Σ(V + ΔV)): das Modell bekommt die Volumen (Abschnitt 4.1).
+1. $`f(V + \Delta V)`$ statt $`f\left(\frac{V + \Delta V}{\sum_i (V_i + \Delta V_i)}\right)`$: Das Modell bekommt die Volumen (Abschnitt 4.1).
 2. **Die Lücke.** Das Modell ist nie exakt. Was es für diesen Becher falsch vorhersagt, sagt es auch für denselben Becher mit etwas mehr darin falsch voraus. Die Differenz zwischen Messung und Vorhersage wird deshalb auf die Vorhersage nach der Zugabe übertragen. So korrigiert der Kreislauf gegen die Messung und nicht gegen das Modell.
 3. **Der Volumenterm.** Von zwei gleich guten Zugaben wird die kleinere gewählt, damit Volumen für spätere Durchgänge bleibt. Das Füllen des ganzen Bechers darf höchstens 2,0 Delta E «kosten» (`mixing.volume_penalty_delta_e`).
 
